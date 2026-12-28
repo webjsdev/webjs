@@ -144,8 +144,8 @@ ENV NODE_ENV=production
 # without a per-platform file. Each service sets its own PORT (compose env, or
 # Railway injects it); the probe reads it, defaulting to 8080. Dependency-free
 # (Node's built-in fetch, no curl/wget). Platforms that read their own config
-# point the equivalent knob at the same path (Railway healthcheckPath in
-# railway.json, Fly [checks], k8s readinessProbe).
+# point the equivalent knob at the same path (healthcheckPath on the Railway
+# service, Fly [checks], k8s readinessProbe).
 HEALTHCHECK --interval=15s --timeout=3s --start-period=40s --retries=5 \
   CMD ["node", "-e", "fetch('http://127.0.0.1:'+(process.env.PORT||8080)+'/__webjs/ready').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
 
