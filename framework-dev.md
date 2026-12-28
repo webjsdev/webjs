@@ -46,14 +46,29 @@ here:
 
 ### Deploying the in-repo apps (Docker image + readiness gate)
 
-The two in-repo apps (`website`, which serves the documentation at `/docs` and the component gallery at `/ui`, and `examples/blog`) deploy from ONE image built by the root `Dockerfile`, each run as a separate service with its own `PORT` (compose sets it locally, the platform injects it in prod). `compose.yaml` is local parity for that setup; the platform never reads it.
+The three in-repo apps (`website`, which serves the documentation at `/docs` and the component gallery at `/ui`, `gallery`, and `examples/blog`) deploy from ONE image built by the root `Dockerfile`, each run as a separate service with its own `PORT` (compose sets it locally, the platform injects it in prod). `compose.yaml` is local parity for that setup; the platform never reads it.
 
 The readiness gate is the same `/__webjs/ready` endpoint the framework ships and documents (503 until fully warm, then 200, see the deployment docs page). Two seams carry it, because no single file configures every platform:
 
 - **Docker / compose / most Docker-based hosts:** the root `Dockerfile` `HEALTHCHECK` (PORT-driven, dependency-free `node -e fetch`) makes the image self-gate. This mirrors `packages/cli/templates/Dockerfile`, the pattern the scaffold ships to users.
-- **Railway:** it IGNORES the Docker `HEALTHCHECK` and only honours its own `healthcheckPath`. `railway.json` declares `healthcheckPath: /__webjs/ready`, but a service only applies it if it is wired to read `railway.json` (config-as-code) AND built via the Dockerfile builder. A service left on the RAILPACK builder with no config-file path ignores `railway.json` entirely, so its `healthcheckPath` is null and deploys serve a cold-start window. Wire each service to `railway.json` rather than setting `healthcheckPath` by hand in the dashboard (dashboard values drift from the repo).
+- **Railway:** it IGNORES the Docker `HEALTHCHECK` and only honours its own `healthcheckPath`, stored on each service.
 
-Net: edit the `HEALTHCHECK` for the Docker contract, keep `railway.json` for the Railway contract, and never hand-set deploy config in a platform dashboard.
+**Railway settings live on the services, not in the repo (#1703).** Railway retired `railway.json` / `railway.toml` and stops reading them on 2027-01-01, so do not add one back. `website`, `example-blog` and `gallery` each need these values in the `production` environment:
+
+| Setting | Value |
+|---|---|
+| `build.builder` | `DOCKERFILE` |
+| `build.dockerfilePath` | `Dockerfile` |
+| `build.watchPatterns` | the app's own directory, `/Dockerfile`, `/package.json`, `/package-lock.json` (`website` adds `/changelog/**` and `/blog/**`) |
+| `deploy.startCommand` | `sh -c 'cd /app/<app dir> && bun /app/node_modules/@webjsdev/cli/bin/webjs.js start'` |
+| `deploy.healthcheckPath` | `/__webjs/ready` |
+| restart policy | `ON_FAILURE`, 10 retries |
+
+The builder matters because the start command only works in the image the root `Dockerfile` builds. Read the stored values with `railway environment config --environment production --json` (the output includes service variables, so do not paste it anywhere). Change one with `railway environment edit --environment production --service-config <service> build.builder DOCKERFILE`. Do not check the builder through the API's `serviceInstance.builder` field, which has no `DOCKERFILE` value and reports `RAILPACK` either way.
+
+The replacement Railway offers, `.railway/railway.ts`, is not used. Railway does not read it during a deploy, it needs an extra npm package and a separate `railway config apply`, and applying it deletes any resource the file leaves out.
+
+Net: edit the `HEALTHCHECK` for the Docker contract, and the service's `healthcheckPath` for the Railway contract. When you change a Railway setting, update the table above in the same piece of work.
 
 ---
 
