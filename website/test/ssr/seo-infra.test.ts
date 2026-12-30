@@ -172,7 +172,10 @@ test('robots.txt still allows everything else and points at the sitemap', () => 
   const txt = Robots();
   assert.match(txt, /^User-agent: \*\nAllow: \//m, 'the wildcard group still allows all');
   assert.match(txt, /Sitemap: https:\/\/[^\s]+\/sitemap\.xml/, 'references the absolute sitemap URL');
-  assert.ok(!txt.includes('Disallow:'), 'nothing on the marketing site is disallowed');
+  // Nothing is private. The only disallows are the two crawl traps (#1709):
+  // the typeset designer's option addresses and the preview frames.
+  const closed = [...new Set(txt.match(/^Disallow: .+$/gm) ?? [])].sort();
+  assert.deepEqual(closed, ['Disallow: /ui/preview/', 'Disallow: /ui/typeset?'], 'only the crawl traps are disallowed');
 });
 
 test('robots.txt emits exactly one wildcard group', () => {

@@ -32,10 +32,25 @@ import '#components/typeset-customizer.ts';
  * footer hides, so the three panels fill the screen.
  */
 
-export const metadata: Metadata = {
-  title: 'Typeset',
-  description: 'Typography for markdown you don\'t control.',
-};
+/**
+ * The page is indexable. The page with any option set is not, and its links
+ * are not to be followed (#1709).
+ *
+ * The designer is a GET form, so a configuration is an address somebody can
+ * share. It also means about eleven million addresses, each linking to more,
+ * and crawlers walked them until they were nine tenths of the site's traffic.
+ * The canonical already names the bare page for all of them. `nofollow` is
+ * what stops a crawler that did fetch one from going on to the next, and
+ * app/robots.ts asks them not to fetch one at all.
+ */
+export function generateMetadata(ctx: { url: string }): Metadata {
+  const configured = new URL(ctx.url).search !== '';
+  return {
+    title: 'Typeset',
+    description: 'Typography for markdown you don\'t control.',
+    ...(configured ? { robots: { index: false, follow: false } } : {}),
+  };
+}
 
 export default async function TypesetPage({ url, searchParams }: PageProps) {
   const params = parseParams(await searchParams);
