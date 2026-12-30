@@ -2,6 +2,7 @@ import { html, cspNonce } from '@webjsdev/core';
 import type { LayoutProps } from '@webjsdev/core';
 import { THEME_STORAGE_KEY, FORCED_THEMES } from '#lib/theme.ts';
 import { isUiPath } from '#lib/links.ts';
+import { siteUrl } from '#lib/env.ts';
 
 /**
  * Root layout: the document shell every page shares.
@@ -59,8 +60,15 @@ export function generateMetadata(ctx: { url: string }) {
   // onto one canonical URL instead of splitting ranking signals across
   // near-duplicate addresses. A page that needs a different canonical overrides
   // `alternates` in its own generateMetadata (metadata merges layout then page).
+  //
+  // The origin is the site's own (SITE_URL, https://webjs.dev by default) and
+  // NOT the host the request arrived on. The same process answers on more than
+  // one public address: its Pilots address, and once the www host before that
+  // became a redirect. A canonical built from the request host made each of
+  // those a self-canonical copy of the whole site, which is the duplication a
+  // canonical exists to remove.
   const { pathname } = new URL(ctx.url);
-  const canonical = origin + (pathname === '/' ? '' : pathname.replace(/\/+$/, ''));
+  const canonical = siteUrl() + (pathname === '/' ? '' : pathname.replace(/\/+$/, ''));
   return {
     alternates: { canonical },
     // The marketing site is identical for every visitor (no per-user / session

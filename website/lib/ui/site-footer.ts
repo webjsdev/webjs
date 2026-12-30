@@ -1,5 +1,5 @@
 import { html } from '@webjsdev/core';
-import { DOCS_START_PATH, UI_PATH, GALLERY_URL, GH_URL, DISCORD_URL, X_URL, BLUESKY_URL, NEW_TAB } from '#lib/links.ts';
+import { DOCS_START_PATH, UI_PATH, GALLERY_URL, GH_URL, DISCORD_URL, X_URL, BLUESKY_URL, PILOTS_URL, NEW_TAB } from '#lib/links.ts';
 import { brandLockup } from '#lib/design/brand.ts';
 
 /**
@@ -19,6 +19,11 @@ import { brandLockup } from '#lib/design/brand.ts';
  *
  * Anchor links point at `/#<id>` (not a bare `#<id>`) so a section anchor
  * resolves from any page, not only the home page.
+ *
+ * The "Hosted on Pilots" link carries `rel="noopener"` alone, unlike the other
+ * external links here. `noreferrer` would hide this site as the referrer, and
+ * the host is the one place that visit is worth seeing from the other side.
+ * `noopener` still withholds `window.opener`.
  */
 export function siteFooter() {
   return html`
@@ -65,6 +70,7 @@ export function siteFooter() {
         </nav>
         <div class="pt-8 border-t border-border flex flex-col md:flex-row justify-between items-center gap-4 text-fg-subtle text-xs">
           <div><a class="no-underline hover:text-accent transition-colors" href=${GH_URL + '/blob/main/LICENSE'} target="_blank" rel="noopener noreferrer">MIT License${NEW_TAB}</a></div>
+          <div>Hosted on <a class="no-underline hover:text-accent transition-colors" href=${PILOTS_URL} target="_blank" rel="noopener">Pilots${NEW_TAB}</a></div>
           <div class="flex items-center gap-1">Built with WebJs <svg class="heart" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/></svg></div>
         </div>
       </div>

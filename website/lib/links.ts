@@ -54,6 +54,8 @@ export const GH_URL = 'https://github.com/webjsdev/webjs';
 export const DISCORD_URL = 'https://discord.gg/qZScjWWNA8';
 export const X_URL = 'https://x.com/webjsdev';
 export const BLUESKY_URL = 'https://bsky.app/profile/webjs.bsky.social';
+/** Where this site, the gallery and the example blog are hosted (#1706). */
+export const PILOTS_URL = 'https://pilots.run';
 
 /**
  * Every canonical property this project owns, declared once (#1100).

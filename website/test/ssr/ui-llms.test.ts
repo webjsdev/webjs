@@ -173,7 +173,8 @@ test('a /ui page names its markdown in the head, and keeps its canonical', async
   for (const path of ['/ui/docs/components/button', '/ui/docs/installation', '/ui/blocks']) {
     const html = await (await handle(path)).text();
     assert.ok(html.includes(`<link rel="alternate" type="text/markdown" href="http://localhost${uiMarkdownHref(path)}">`), `${path} links its markdown`);
-    assert.ok(html.includes(`<link rel="canonical" href="http://localhost${path}">`), `${path} keeps its canonical`);
+    // The canonical names the site's own origin, not the host the test asked.
+    assert.ok(html.includes(`<link rel="canonical" href="https://webjs.dev${path}">`), `${path} keeps its canonical`);
   }
   const doc = await (await handle('/ui/docs/components/button')).text();
   assert.match(doc, /<docs-copy-page href="\/ui\/llm\/docs\/components\/button"/, 'the Copy Page button');

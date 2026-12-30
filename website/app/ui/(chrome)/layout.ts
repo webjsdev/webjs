@@ -7,6 +7,7 @@ import '#components/docs-command-menu.ts';
 import { HEADER_NAV } from '#modules/ui/docs/nav.ts';
 import { commandMenu } from '#lib/ui/docs/command-menu.ts';
 import { GH_URL, NEW_TAB } from '#lib/links.ts';
+import { siteUrl } from '#lib/env.ts';
 import { githubLink } from '#lib/ui/github-link.ts';
 import { mobileNavLinks } from '#lib/ui/mobile-nav-links.ts';
 import { githubStars } from '#modules/ui/queries/github-stars.server.ts';
@@ -49,7 +50,9 @@ const separator = html`<div role="none" class="h-4 w-px shrink-0 bg-border"></di
  */
 export function generateMetadata(ctx: { url: string }) {
   const { origin, pathname } = new URL(ctx.url);
-  const canonical = origin + (pathname === '/' ? '' : pathname.replace(/\/+$/, ''));
+  // The site's own origin, as in app/layout.ts, so a /ui page reached on any
+  // other host this process answers on still names webjs.dev as canonical.
+  const canonical = siteUrl() + (pathname === '/' ? '' : pathname.replace(/\/+$/, ''));
   const markdown = uiMarkdownHref(pathname);
   return {
     alternates: markdown ? { canonical, types: { 'text/markdown': origin + markdown } } : { canonical },

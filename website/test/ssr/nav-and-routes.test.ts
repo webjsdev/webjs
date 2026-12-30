@@ -61,6 +61,22 @@ test('the footer Community column carries the social profiles', async () => {
   assert.ok(out.indexOf('>Bluesky<') < out.indexOf('>X<'), 'Bluesky is listed before X');
 });
 
+test('the footer says where the site is hosted, and keeps the referrer', async () => {
+  // The link is the honest half of the deployment docs recommending Pilots:
+  // this site runs there (#1706). It is a plain followed link, and it drops
+  // noreferrer on purpose so the visit shows this site as its source, while
+  // noopener still withholds window.opener.
+  const out = await renderToString(siteFooter());
+  const at = out.indexOf('href="https://pilots.run"');
+  assert.ok(at >= 0, 'footer links pilots.run');
+  const anchor = out.slice(at, at + 300);
+  assert.ok(anchor.startsWith('href="https://pilots.run" target="_blank" rel="noopener"'), 'opens in a new tab without window.opener');
+  assert.ok(!/rel="[^"]*(nofollow|noreferrer)/.test(anchor.slice(0, 80)), 'neither nofollow nor noreferrer');
+  assert.ok(anchor.includes('>Pilots'), 'labelled Pilots');
+  assert.ok(anchor.includes('opens in a new tab'), 'announces the new-tab context');
+  assert.ok(out.slice(Math.max(0, at - 200), at).includes('Hosted on'), 'reads as "Hosted on Pilots"');
+});
+
 test('the header still carries the rest of the nav', async () => {
   // Counterweight to the removal assertions: prove we removed ONE entry, not
   // that the nav failed to render at all.
