@@ -58,7 +58,9 @@ EXPOSE 8080
 # The probe is dependency-free (Node 24's built-in fetch, no curl/wget). For
 # platforms that read their own config, point the equivalent knob at the same
 # path (Railway healthcheckPath, Render healthCheckPath, Fly [checks], k8s
-# readinessProbe); see AGENTS.md "Health and readiness probes".
+# readinessProbe); see AGENTS.md "Health and readiness probes". Pilots
+# (https://pilots.run) takes the gate from the healthcheck in compose.yaml,
+# which probes the same path, so it needs nothing set.
 HEALTHCHECK --interval=15s --timeout=3s --start-period=40s --retries=5 \
   CMD ["node", "-e", "fetch('http://127.0.0.1:'+(process.env.PORT||8080)+'/__webjs/ready').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
 

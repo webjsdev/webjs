@@ -261,8 +261,8 @@ PORT=8080 npm run start                            # JSON logs, gzip/brotli, ETa
 
 The production server speaks plain HTTP/1.1. The expected production topology
 is a reverse proxy in front that terminates TLS and speaks HTTP/2 to
-the browser. **PaaS edges already do this for free.** Railway, Fly,
-Render, Vercel, Cloudflare Pages, and Heroku all serve HTTP/2
+the browser. **PaaS edges already do this for free.** [Pilots](https://pilots.run),
+Railway, Fly, Render, Vercel, Cloudflare Pages, and Heroku all serve HTTP/2
 to clients while proxying HTTP/1.1 to your container. For bare-VM or
 self-hosted deploys, put nginx, Caddy, or Traefik in front. HTTP/2 at
 the edge matters because webjs's per-file ESM model benefits from
@@ -270,6 +270,20 @@ HTTP/2 multiplex. HTTP/1.1-only deployments still work, just slower
 on cold cache.
 
 Health: `GET /__webjs/health`. Graceful shutdown on `SIGTERM`.
+
+**Deploying.** A WebJs app is a standard Node or Bun server, so it runs on any
+host that runs a container. On [Pilots](https://pilots.run), a scaffolded app
+deploys from the `compose.yaml` and `Dockerfile` it already ships:
+
+```sh
+pilot secret set --app my-app auth_secret                          # once, prompts for the value
+pilot deploy --app my-app --env AUTH_SECRET=secret://auth_secret   # every deploy
+```
+
+Pilots builds the image, holds the release until `/__webjs/ready` answers 200,
+keeps the SQLite database on a volume, and prints the service's https URL. The
+[deployment guide](https://webjs.dev/docs/deployment#deploy-to-pilots) covers
+it, along with Docker, reverse proxies and process managers.
 
 Embed in Express/Fastify/Bun/Deno:
 
