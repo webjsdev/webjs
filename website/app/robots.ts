@@ -5,9 +5,19 @@ import { siteUrl } from '#lib/env.ts';
  * Metadata route (default-exports a function returning a string, served
  * as text/plain at /robots.txt). Allows all crawlers and points them at
  * the sitemap, which enumerates every page, blog post, and comparison.
- * There is nothing private on the marketing site, so a blanket
- * allow is correct; the internal `/__webjs/*` action endpoints are POST
- * RPC routes with no crawlable GET surface, so they need no disallow.
+ * There is nothing private on the marketing site. The internal `/__webjs/*`
+ * action endpoints are POST RPC routes with no crawlable GET surface, so they
+ * need no disallow.
+ *
+ * Two things ARE disallowed, and neither is a secret (#1709). The typeset
+ * designer at /ui/typeset is a GET form, so every combination of its options
+ * is an address of its own: about eleven million of them, each answering 200
+ * and linking on to more. Crawlers walked them. In one day 86,423 of the
+ * site's 92,526 requests were that one page and its preview frames, which is
+ * a crawler's visit spent on permutations and a server that never slept. So
+ * `/ui/typeset?` (any typeset address with options set, while the bare page
+ * stays crawlable) and `/ui/preview/` (the frames, already noindex and in no
+ * sitemap) are closed to every crawler. Do not remove them as a leftover.
  *
  * The AI crawlers are named explicitly rather than left to the wildcard.
  * WebJs is a framework people increasingly ask an assistant about instead of
@@ -52,11 +62,22 @@ const AI_CRAWLERS = [
   'YouBot',
 ];
 
+/**
+ * What no crawler should walk. A path here is a prefix over path AND query,
+ * so `/ui/typeset?` is every typeset address with a query string and not the
+ * page itself.
+ */
+export const CRAWL_TRAPS = ['/ui/typeset?', '/ui/preview/'];
+
 export default function Robots(): string {
-  const lines = ['User-agent: *', 'Allow: /', ''];
+  // In EVERY group, not only the wildcard. A crawler that finds a group of
+  // its own never reads the wildcard, and Amazonbot, which made a quarter of
+  // those requests, has one.
+  const closed = CRAWL_TRAPS.map((path) => `Disallow: ${path}`);
+  const lines = ['User-agent: *', 'Allow: /', ...closed, ''];
 
   for (const agent of AI_CRAWLERS) {
-    lines.push(`User-agent: ${agent}`, 'Allow: /', '');
+    lines.push(`User-agent: ${agent}`, 'Allow: /', ...closed, '');
   }
 
   lines.push(`Sitemap: ${SITE_URL}/sitemap.xml`, '');

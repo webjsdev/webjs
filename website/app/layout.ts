@@ -75,7 +75,15 @@ export function generateMetadata(ctx: { url: string }) {
     // reads), so it is safe to cache at the CDN. Set on the root layout so it
     // applies to every page (a per-user page could override with no-store).
     // `s-maxage` is the edge cache; `stale-while-revalidate` serves instantly
-    // while refreshing. `max-age=60` is the browser copy: the previous `0` meant
+    // while refreshing. The edge keeps a page for a DAY. It was ten minutes,
+    // from when nothing cleared the edge after a deploy and the lifetime was
+    // the only bound on stale HTML. Every deploy now purges the zone once the
+    // new release is live (.github/workflows/deploy.yml), and a page changes
+    // at no other time, so a short lifetime bought nothing and cost a request
+    // to the server per page every ten minutes. The server sleeps when idle,
+    // and that was enough to keep it awake (#1709). A day and not longer so
+    // that a purge that ever failed is bounded by it.
+    // `max-age=60` is the browser copy: the previous `0` meant
     // a page was NEVER reusable from disk, so every view paid a round trip even
     // when nothing had changed. 60s is the smallest value that yields real
     // browser cache hits (back/forward, repeat visits, a second tab) while
@@ -85,7 +93,7 @@ export function generateMetadata(ctx: { url: string }) {
     // unaffected by this max-age; with stable page ETags the revalidation is a
     // cheap 304. Document navigations (new tab, back/forward) still serve
     // straight from disk within the window.
-    cacheControl: 'public, max-age=60, s-maxage=600, stale-while-revalidate=86400',
+    cacheControl: 'public, max-age=60, s-maxage=86400, stale-while-revalidate=86400',
     title: TITLE,
     description: DESCRIPTION,
     // Favicons, ordered raster first on purpose. Google's favicon crawler takes

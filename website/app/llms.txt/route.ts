@@ -126,7 +126,7 @@ export async function GET(): Promise<Response> {
   return new Response(lines.join('\n'), {
     headers: {
       'content-type': 'text/plain; charset=utf-8',
-      'cache-control': 'public, max-age=0, s-maxage=600, stale-while-revalidate=86400',
+      'cache-control': 'public, max-age=0, s-maxage=86400, stale-while-revalidate=86400',
     },
   });
 }

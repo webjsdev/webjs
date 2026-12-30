@@ -112,6 +112,45 @@ done
 
 ---
 
+### Cloudflare caches the pages, and three rules keep crawlers out of one trap (#1709)
+
+None of this is in the repo. It is zone configuration on `webjs.dev`, set on 2026-12-31, and this section is the only record of it here.
+
+**A Cache Rule lets Cloudflare keep the pages.** `website/app/layout.ts` sends `cache-control: public, max-age=60, s-maxage=86400, stale-while-revalidate=86400`, on the stated ground that the site is the same for every visitor. The edge lifetime was ten minutes until #1709 and is a day now: a page changes only on a deploy, and a deploy purges. Cloudflare does not cache HTML because a header asks: it needs a rule that says the response is eligible, and there was none, so every page answered `cf-cache-status: DYNAMIC` and every page view and every crawler request reached the server. The site runs on Pilots and sleeps when idle (#1706), which it could not do.
+
+| Rule | Expression | Action |
+|---|---|---|
+| cache | `http.host eq "webjs.dev"` | eligible for cache, edge TTL and browser TTL both "respect origin" |
+
+"Respect origin" on the browser TTL matters. The zone's Browser Cache TTL is four hours, and without it Cloudflare would stretch a page's `max-age=60` to that, so a reader could hold pre-deploy HTML for four hours. `no-store` responses (the `/__webjs/*` routes, a 404) are bypassed. A partial response to the client router is `private` (`packages/server/src/ssr/render.js`), so it is never stored, and a router request for a page the edge holds gets the whole page, which the router already handles. `gallery.webjs.dev` is not covered: it has sessions.
+
+The purge after a deploy (next section) is what keeps this correct. A deploy clears the edge at once. The one-day lifetime is only the bound on a purge that failed, and `scripts/purge-cdn.sh --now` is the mend for one.
+
+**Three custom rules close the typeset crawl trap.** `/ui/typeset` is a GET form, so each combination of its options is an address, about eleven million of them. On 2026-12-31 that page and its preview frames were 86,423 of the site's 92,526 requests in a day. `website/app/robots.ts` asks every crawler to stay out, and a configured address says `noindex, nofollow`. These rules are for whoever does not ask.
+
+| Rule | Matches | Action |
+|---|---|---|
+| named crawlers | a typeset address with a query, or `/ui/preview/typeset/`, from Reflectionbot, Amazonbot or MJ12bot | block |
+| browser check | the same addresses when the referer is not `webjs.dev` | managed challenge |
+| AI crawlers on `/ui` | anything under `/ui` that Cloudflare classifies as an AI crawler, assistant or search bot | block, **switched off** |
+
+The browser check is what stops a scraper that sends an ordinary browser user agent from rotating addresses. Inside the site every request for an option address or a preview frame carries a `webjs.dev` referer, so somebody using the designer never meets it. Somebody opening a shared designer link from elsewhere gets one automatic check. The bare `/ui/typeset` is untouched by all three.
+
+The third rule is off on purpose. Outside the trap, AI crawlers made about a hundred requests a day under `/ui`, and the UI kit's pages are what an assistant reads to answer a question about it. It is there to be switched on, not as a recommendation.
+
+Check by hand, since CI cannot see any of it:
+
+```sh
+ua='Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/158.0.0.0 Safari/537.36'
+code() { curl -s -o /dev/null -m 20 -A "$ua" -w '%{http_code}\n' "$@"; }
+code 'https://webjs.dev/ui/typeset?item=chat'                                   # 403: asked for from outside
+code -e 'https://webjs.dev/ui/typeset' 'https://webjs.dev/ui/typeset?item=chat' # 200: from the designer
+code 'https://webjs.dev/ui/typeset'                                             # 200: the page itself
+curl -sI https://webjs.dev/docs/routing | grep -i cf-cache-status               # HIT on the second ask
+```
+
+---
+
 ### CDN cache: purged automatically after each deploy
 
 `webjs.dev` sits behind Cloudflare, and the site's static assets (`/tailwind.css`, the brand SVGs) are served with a long `cache-control` at STABLE urls. Without an eviction the edge therefore keeps serving the PREVIOUS copy for up to four hours after a deploy. That shipped two visible regressions in one day (a pre-redesign stylesheet after #1179, then the un-fixed logo marks after #1185), and staleness is per-asset rather than all-or-nothing, so the site can look half-updated.
