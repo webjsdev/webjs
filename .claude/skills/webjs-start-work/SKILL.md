@@ -333,7 +333,7 @@ If a package has qualifying commits since its last `changelog/<pkg>/<version>.md
 
 ### Then: make sure the deployed apps actually picked it up
 
-A merge updates `main` and npm, but the three in-repo apps on Pilots (`website`, `gallery`, `examples/blog`) keep serving the OLD code until `.github/workflows/deploy.yml` has deployed the merge commit. After merging a change that affects what those services serve (framework code in `core`/`server`, or an app's own files), verify the deploy landed, automatically, without being asked. A user-visible fix is not actually shipped until the running service has it.
+A merge updates `main` and npm, but the two in-repo apps on Pilots (`website` and `gallery`) keep serving the OLD code until `.github/workflows/deploy.yml` has deployed the merge commit. After merging a change that affects what those services serve (framework code in `core`/`server`, or an app's own files), verify the deploy landed, automatically, without being asked. A user-visible fix is not actually shipped until the running service has it.
 
 **Check.** Read the Deploy run of the merge commit over REST:
 

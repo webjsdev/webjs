@@ -1,13 +1,13 @@
 name: Deploy
 
-# Deploys the three in-repo apps (website, gallery, examples/blog) to Pilots
-# on every push to main, then evicts the Cloudflare edge cache once the new
-# release is live.
+# Deploys the two hosted in-repo apps (website and gallery) to Pilots on every
+# push to main, then evicts the Cloudflare edge cache once the new release is
+# live.
 #
 # Why the deploy runs here and not as a Pilots push deploy: a push deploys ONE
 # service per repository there (the newest one connected), and this repo runs
-# three from one image. `pilot deploy` reads compose.pilots.yaml and deploys
-# all three, keeping any whose build context and configuration did not change.
+# two from one image. `pilot deploy` reads compose.pilots.yaml and deploys
+# both, keeping any whose build context and configuration did not change.
 #
 # Why the purge is in the same job: the site's static assets are served with
 # a long `cache-control` at STABLE urls, so without a purge Cloudflare keeps
@@ -60,8 +60,8 @@ jobs:
   deploy:
     name: Deploy to Pilots, then purge the CDN
     runs-on: ubuntu-latest
-    # Three image builds take about four minutes cold and less from the layer
-    # cache. The budget leaves room for a slow build without hiding a hang.
+    # The image builds take a few minutes cold and less from the layer cache.
+    # The budget leaves room for a slow build without hiding a hang.
     timeout-minutes: 30
     env:
       # Ids identify resources and are not credentials, so they live in the
@@ -150,14 +150,13 @@ jobs:
             exit 1
           fi
 
-          # Zone-wide rather than a file list. Every asset-serving hostname
-          # (webjs.dev, gallery.webjs.dev, example-blog.webjs.dev) is proxied
-          # inside this one zone, so a single call covers them all (docs, ui,
-          # www and demo .webjs.dev sit in the same zone but are redirect
-          # rules serving no assets), and a zone purge cannot silently miss an
-          # asset the way a hand-maintained path list does. Purging evicts
-          # only. Nothing is deleted, and the next request refetches from the
-          # origin.
+          # Zone-wide rather than a file list. Both asset-serving hostnames
+          # (webjs.dev and gallery.webjs.dev) are proxied inside this one
+          # zone, so a single call covers them (the other hostnames in the
+          # zone are redirect rules serving no assets), and a zone purge
+          # cannot silently miss an asset the way a hand-maintained path list
+          # does. Purging evicts only. Nothing is deleted, and the next
+          # request refetches from the origin.
           #
           # --fail-with-body matters: a bare curl exits 0 on a 4xx, so without
           # it a rejected purge (bad or expired token) would report success.

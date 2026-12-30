@@ -180,11 +180,8 @@ WEBSITE_PORT=8001 BLOG_PORT=8004 GALLERY_PORT=8005 npm run dev
 > env var is the supported interface (and the conventional one: Railway,
 > Heroku, Fly, etc. all drive port via `PORT`).
 
-The landing site cross-links to the demo by URL, defaulting to the localhost
-port above and overridable via `EXAMPLE_BLOG_URL` (this is also how a deploy
-points it at the real domain). Nothing else needs a URL: the docs and the UI
-gallery are served by the landing site itself at `/docs` and `/ui`, so they are
-plain paths.
+The landing site needs no sibling URLs: the docs and the UI gallery are served
+by the landing site itself at `/docs` and `/ui`, so they are plain paths.
 
 ## Example
 

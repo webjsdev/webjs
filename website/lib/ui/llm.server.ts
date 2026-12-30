@@ -581,7 +581,6 @@ export async function renderExamplesSection(origin: string): Promise<string[]> {
     lines.push(`- [${f.title}](${GALLERY_URL}${f.href}): ${f.blurb} Source: ${tree(`gallery/app${f.href}`)}`);
   }
   lines.push(
-    `- [Example blog](https://example-blog.webjs.dev): a full app with posts, auth, server actions, streaming and Drizzle on SQLite. Source: ${tree('examples/blog')}`,
     `- [The WebJs website](${origin}): this site, the docs and the /ui component library included, is a WebJs app. Source: ${tree('website')}, with the /ui pages under ${tree('website/app/ui')} and their demos under ${tree('website/modules/ui/examples')}`,
   );
 

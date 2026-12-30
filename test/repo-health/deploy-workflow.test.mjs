@@ -51,16 +51,52 @@ test('deploy.yml runs on every push to main, and by hand', () => {
   assert.match(on, /purge_only:/, 'a manual run can skip the deploy and only purge');
 });
 
-test('a push deploys all three services from the compose file', () => {
+test('a push deploys every service of the compose file', () => {
   const run = step('Deploy to Pilots');
   assert.match(run, /if:\s*github\.event_name == 'push' \|\| !inputs\.purge_only/, 'the deploy runs on push');
   assert.match(run, /pilot deploy --ci --json/, 'it reads the result as JSON');
   // No service list and no --file: the command deploys whatever the compose
   // file describes, so a fourth service cannot be left out of the deploy.
   assert.doesNotMatch(run, /pilot deploy[^\n]*\s(website|gallery|blog)\b/, 'no hand-kept service list');
-  for (const name of ['website', 'gallery', 'blog']) {
+  for (const name of ['website', 'gallery']) {
     assert.match(compose, new RegExp(`^  ${name}:`, 'm'), `compose.pilots.yaml describes ${name}`);
   }
+});
+
+/** The services of the compose file, each with its own block of text. */
+function services() {
+  const body = compose.slice(compose.search(/^services:/m));
+  const names = [...body.matchAll(/^  ([a-z][a-z0-9-]*):\s*$/gm)].map((m) => m[1]);
+  return names.map((name, i) => {
+    const start = body.search(new RegExp(`^  ${name}:`, 'm'));
+    const end = i + 1 < names.length ? body.search(new RegExp(`^  ${names[i + 1]}:`, 'm')) : body.length;
+    return { name, text: body.slice(start, end) };
+  });
+}
+
+test('every hosted service sleeps when idle', () => {
+  // The owner's rule (2026-12-30): a service that can work asleep sleeps, and
+  // these both can, since a request wakes them. A floor of one was set on the
+  // website at first and taken out again. The settings are written out and
+  // not left to the default because a deploy carries each onto the running
+  // service, and an absent key leaves whatever was there.
+  const all = services();
+  assert.deepEqual(all.map((s) => s.name).sort(), ['gallery', 'website'], 'exactly the two hosted apps');
+  for (const { name, text } of all) {
+    assert.match(text, /^\s+auto_stop: suspend$/m, `${name} sleeps when idle`);
+    assert.match(text, /^\s+min_machines_running: 0$/m, `${name} keeps no machine awake`);
+  }
+  assert.doesNotMatch(code(compose), /auto_stop:\s*["']?off/, 'nothing turns sleep off');
+  assert.doesNotMatch(code(compose), /min_machines_running:\s*[1-9]/, 'nothing sets a floor');
+});
+
+test('the example blog is not hosted', () => {
+  // It stays an in-repo app for the tests. Its hostnames are Cloudflare
+  // redirects to the gallery, so nothing here may deploy it or name it as a
+  // place to send people.
+  assert.doesNotMatch(code(compose), /examples\/blog|example-blog/, 'compose.pilots.yaml deploys no blog');
+  const llm = readFileSync(join(ROOT, 'website/lib/ui/llm.server.ts'), 'utf8');
+  assert.doesNotMatch(llm, /example-blog\.webjs\.dev/, 'the site lists no hosted example blog');
 });
 
 test('a service that did not deploy fails the run', () => {

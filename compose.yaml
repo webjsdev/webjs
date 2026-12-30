@@ -28,7 +28,6 @@ services:
       - "15001:5001"
     environment:
       PORT: "5001"
-      EXAMPLE_BLOG_URL: ${EXAMPLE_BLOG_URL:-http://localhost:15004}
 
   blog:
     image: webjs
