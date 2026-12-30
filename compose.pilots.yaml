@@ -1,0 +1,87 @@
+# How the three in-repo apps run on Pilots (https://pilots.run).
+#
+#   pilot deploy                  from the repo root, all three services
+#   pilot deploy . website        one of them
+#
+# `pilot deploy` and a push to `main` both read this file in preference to
+# compose.yaml, which stays what it was: local docker parity with host ports.
+# The image is the same one, built by the root Dockerfile, and each service
+# runs it from its own app directory. Three services means three builds of
+# that Dockerfile, which share the fleet's layer cache.
+#
+# Each service listens on 8080, the port Pilots routes to, and declares the
+# readiness gate itself: Pilots reads a compose healthcheck and not the image's
+# HEALTHCHECK, and without one it probes the app port, which answers before the
+# instance is warm. /__webjs/ready is 503 until then.
+#
+# webjs.dev, gallery.webjs.dev and example-blog.webjs.dev stay behind
+# Cloudflare. framework-dev.md has the order a hostname is attached in, since
+# Pilots verifies a name once and will not verify one that resolves to a proxy.
+name: webjs
+
+x-ready: &ready
+  test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:'+(process.env.PORT||8080)+'/__webjs/ready').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+  interval: 15s
+  timeout: 3s
+  start_period: 40s
+
+services:
+  website:
+    build: .
+    working_dir: /app/website
+    command: ["bun", "/app/node_modules/@webjsdev/cli/bin/webjs.js", "start"]
+    ports:
+      - "8080:8080"
+    healthcheck: *ready
+    # The site holds about 380 MB resident, which leaves no room in the default
+    # 512 MB machine. Pilots bills the memory used, not the size.
+    mem_limit: 1g
+    environment:
+      PORT: 8080
+      # Where the landing site links to. docs. and ui. are Cloudflare redirects
+      # to /docs and /ui on this same service.
+      BLOG_URL: https://example-blog.webjs.dev
+      DOCS_URL: https://docs.webjs.dev
+      EXAMPLE_BLOG_URL: https://example-blog.webjs.dev
+      UI_URL: https://ui.webjs.dev
+    x-pilots:
+      domain: webjs
+      custom_domain: webjs.dev
+      # Kept running, unlike the two demos below. A machine that slept wakes in
+      # about 0.6 seconds on the next request, and Cloudflare does not cache the
+      # HTML, so a sleeping site would add that to every first page view and to
+      # the crawl.
+      min_machines_running: 1
+
+  gallery:
+    build: .
+    working_dir: /app/gallery
+    # `webjs start` applies the migrations first (webjs.start.before). The
+    # database is a file inside the machine, so a deploy starts it empty, which
+    # is what a public demo wants.
+    command: ["bun", "/app/node_modules/@webjsdev/cli/bin/webjs.js", "start"]
+    ports:
+      - "8080:8080"
+    healthcheck: *ready
+    environment:
+      PORT: 8080
+      AUTH_SECRET: secret://auth_secret
+      # The sessions card throws at module load without this in production.
+      SESSION_SECRET: secret://session_secret
+      FILE_URL_SECRET: secret://file_url_secret
+    x-pilots:
+      domain: webjs-gallery
+      custom_domain: gallery.webjs.dev
+
+  blog:
+    build: .
+    working_dir: /app/examples/blog
+    command: ["bun", "/app/node_modules/@webjsdev/cli/bin/webjs.js", "start"]
+    ports:
+      - "8080:8080"
+    healthcheck: *ready
+    environment:
+      PORT: 8080
+    x-pilots:
+      domain: webjs-example-blog
+      custom_domain: example-blog.webjs.dev
