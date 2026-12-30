@@ -140,7 +140,7 @@ git push origin --delete "$BR"
 
 Any other public HTTPS host works too, as long as the final URL is reachable
 and serves real JPEG bytes. (Committing to `website/public/social/` + a PR +
-Railway deploy also works and lands a real `webjs.dev/social/<slug>.jpg`
+the deploy that follows the merge also works and lands a real `webjs.dev/social/<slug>.jpg`
 asset, but that is heavier and not the default. Only take it if the user
 specifically wants the asset on the site.)
 

@@ -144,6 +144,18 @@ test('the canonical collapses query strings and trailing slashes', () => {
   assert.deepEqual(new Set(canonicals), new Set(['https://webjs.dev/why-webjs']), 'all variants collapse to one canonical');
 });
 
+test('the canonical names the site, whichever host answered', () => {
+  // The same process answers on more than one public address (its Pilots
+  // address beside webjs.dev, and the www host before that was a redirect).
+  // Built from the request host, each of those declared ITSELF canonical, so
+  // the whole site existed twice. Every host has to point at the one origin.
+  const hosts = ['https://webjs.pilotrun.app', 'https://www.webjs.dev', 'http://localhost:5001'];
+  for (const host of hosts) {
+    const m = generateMetadata({ url: `${host}/why-webjs` });
+    assert.equal(m.alternates.canonical, 'https://webjs.dev/why-webjs', `${host} points at webjs.dev`);
+  }
+});
+
 test('the home page canonical has no trailing slash', () => {
   const m = generateMetadata({ url: 'https://webjs.dev/' });
   assert.equal(m.alternates.canonical, 'https://webjs.dev', 'root canonical is the bare origin');

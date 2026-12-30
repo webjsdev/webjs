@@ -1,0 +1,213 @@
+name: Deploy
+
+# Deploys the two hosted in-repo apps (website and gallery) to Pilots on every
+# push to main, then evicts the Cloudflare edge cache once the new release is
+# live.
+#
+# Why the deploy runs here and not as a Pilots push deploy: a push deploys ONE
+# service per repository there (the newest one connected), and this repo runs
+# two from one image. `pilot deploy` reads compose.pilots.yaml and deploys
+# both, keeping any whose build context and configuration did not change.
+#
+# Why the purge is in the same job: the site's static assets are served with
+# a long `cache-control` at STABLE urls, so without a purge Cloudflare keeps
+# serving the previous copy for hours after a deploy. That shipped two visible
+# regressions in one day (a stale stylesheet after #1179, then stale logo
+# marks after #1185). A purge BEFORE the new bytes are live is worse than
+# none: the next visitor repopulates the edge with the old ones. `pilot deploy`
+# returns only once each release passed its /__webjs/ready gate, so a step
+# that follows it purges at the right moment by construction. This replaces
+# the earlier workflow that polled the host's API for the deployment of the
+# pushed commit (#1192, #1652).
+#
+# Required REPOSITORY secrets (this job declares no `environment:`, so an
+# environment-scoped secret would arrive empty). See framework-dev.md.
+#   PILOT_API_KEY                 a Pilots key with the deploy scope for the
+#                                 team that owns the three services.
+#   PILOT_SECRET_AUTH_SECRET      the gallery's three secrets. compose.pilots.yaml
+#   PILOT_SECRET_SESSION_SECRET   names them as secret:// references, and a CI
+#   PILOT_SECRET_FILE_URL_SECRET  runner has no stored secrets, so `pilot deploy`
+#                                 reads each from PILOT_SECRET_<NAME>.
+#   CLOUDFLARE_API_TOKEN          scoped to Zone / Cache Purge / Purge on the
+#                                 webjs.dev zone only.
+#
+# Manual run: dispatch this workflow from the Actions tab. It deploys the
+# current main and purges. Tick "purge only" to skip the deploy and evict the
+# cache straight away.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      purge_only:
+        description: Skip the deploy and purge the CDN now
+        type: boolean
+        default: false
+
+# The checkout is the only thing that needs a token.
+permissions:
+  contents: read
+
+# One deploy at a time. A newer push waits for the running one and then
+# deploys on top of it. Never cancel mid-run: a deploy cancelled between two
+# services leaves them on different commits, and a run cancelled after it
+# purged would report as failed and hide a successful eviction.
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Deploy to Pilots, then purge the CDN
+    runs-on: ubuntu-latest
+    # The image builds take a few minutes cold and less from the layer cache.
+    # The budget leaves room for a slow build without hiding a hang.
+    timeout-minutes: 30
+    env:
+      # Ids identify resources and are not credentials, so they live in the
+      # workflow rather than costing extra secrets.
+      ZONE_ID: 46692b879a06f3a6a987b99915560393
+      # The website service's own Pilots address, used only by the post-purge
+      # smoke check so it can compare the edge against the origin.
+      ORIGIN: https://webjs.pilotrun.app
+
+    steps:
+      - uses: actions/checkout@v6
+        if: github.event_name == 'push' || !inputs.purge_only
+
+      - name: Install the pilot CLI
+        if: github.event_name == 'push' || !inputs.purge_only
+        run: npm install --global pilots
+
+      - name: Deploy to Pilots
+        id: deploy
+        if: github.event_name == 'push' || !inputs.purge_only
+        env:
+          PILOT_API_KEY: ${{ secrets.PILOT_API_KEY }}
+          PILOT_SECRET_AUTH_SECRET: ${{ secrets.PILOT_SECRET_AUTH_SECRET }}
+          PILOT_SECRET_SESSION_SECRET: ${{ secrets.PILOT_SECRET_SESSION_SECRET }}
+          PILOT_SECRET_FILE_URL_SECRET: ${{ secrets.PILOT_SECRET_FILE_URL_SECRET }}
+        run: |
+          set -euo pipefail
+          if [ -z "${PILOT_API_KEY:-}" ]; then
+            echo "::error::PILOT_API_KEY is not set. Add it as a REPOSITORY secret"
+            echo "(a Pilots key with the deploy scope, from: pilot key create)."
+            exit 1
+          fi
+
+          # The build log goes to stderr and the result to stdout, so the log
+          # is readable in the run and the result stays parseable. A deploy
+          # with a failed service exits non-zero AND says so in the result,
+          # and both are read: the exit code alone would lose which service.
+          code=0
+          pilot deploy --ci --json > "$RUNNER_TEMP/deploy.json" || code=$?
+
+          if ! jq -e 'type == "array" and length > 0' "$RUNNER_TEMP/deploy.json" > /dev/null 2>&1; then
+            echo "::error::pilot deploy returned no result (exit ${code})."
+            cat "$RUNNER_TEMP/deploy.json" || true
+            exit 1
+          fi
+
+          echo "What became of each service:"
+          jq -r '.[] | "  \(.name)\t\(.status)\t\(.release // "")"' "$RUNNER_TEMP/deploy.json"
+
+          failed=$(jq -r '[.[] | select(.status != "deployed" and .status != "unchanged") | .name] | join(", ")' "$RUNNER_TEMP/deploy.json")
+          deployed=$(jq -r '[.[] | select(.status == "deployed")] | length' "$RUNNER_TEMP/deploy.json")
+
+          # A service that failed its build or its health gate keeps its
+          # previous release, so the site stays up. It is still a red run: a
+          # deploy that quietly did not happen is how the site falls behind
+          # main with nothing saying so.
+          if [ -n "$failed" ] || [ "$code" -ne 0 ]; then
+            echo "::error::Not deployed: ${failed:-see the log} (exit ${code}). The previous release is still serving."
+            # Purge for whatever DID deploy, so a half-finished run does not
+            # also leave the edge stale for the services that moved.
+            [ "$deployed" -gt 0 ] && echo "should_purge=true" >> "$GITHUB_OUTPUT"
+            exit 1
+          fi
+
+          if [ "$deployed" -gt 0 ]; then
+            echo "New releases are live, purge is warranted."
+            echo "should_purge=true" >> "$GITHUB_OUTPUT"
+          else
+            # Nothing the image is built from changed (a commit that touched
+            # only ignored paths), so the origin serves the same bytes.
+            echo "::notice::Every service was unchanged, so nothing is stale at the edge."
+            echo "should_purge=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Purge the Cloudflare cache
+        # always() so a run whose deploy step failed after moving one service
+        # still evicts for that one. The condition names every case.
+        if: always() && (inputs.purge_only || steps.deploy.outputs.should_purge == 'true')
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ -z "${CLOUDFLARE_API_TOKEN:-}" ]; then
+            echo "::error::CLOUDFLARE_API_TOKEN is not set. Add it as a REPOSITORY secret,"
+            echo "scoped to Zone / Cache Purge / Purge on the webjs.dev zone."
+            exit 1
+          fi
+
+          # Zone-wide rather than a file list. Both asset-serving hostnames
+          # (webjs.dev and gallery.webjs.dev) are proxied inside this one
+          # zone, so a single call covers them (the other hostnames in the
+          # zone are redirect rules serving no assets), and a zone purge
+          # cannot silently miss an asset the way a hand-maintained path list
+          # does. Purging evicts only. Nothing is deleted, and the next
+          # request refetches from the origin.
+          #
+          # --fail-with-body matters: a bare curl exits 0 on a 4xx, so without
+          # it a rejected purge (bad or expired token) would report success.
+          response=$(curl --fail-with-body -sS -X POST \
+            "https://api.cloudflare.com/client/v4/zones/${ZONE_ID}/purge_cache" \
+            -H "Authorization: Bearer ${CLOUDFLARE_API_TOKEN}" \
+            -H "Content-Type: application/json" \
+            --data '{"purge_everything":true}')
+
+          echo "$response" | jq .
+          if [ "$(printf '%s' "$response" | jq -r '.success' 2>/dev/null || echo false)" != "true" ]; then
+            echo "::error::Cloudflare rejected the purge."
+            exit 1
+          fi
+          echo "Cache purged for the webjs.dev zone."
+
+      - name: Confirm the edge now matches the origin
+        if: always() && (inputs.purge_only || steps.deploy.outputs.should_purge == 'true')
+        run: |
+          set -euo pipefail
+          # The purge is asynchronous across pops, so give it a moment before
+          # sampling. This is a smoke check on one asset, not a guarantee for
+          # every pop, which is why it warns rather than failing the job: the
+          # purge itself already succeeded and reported its own status.
+          sleep 20
+
+          # tailwind.css is the asset that actually broke in #1179, so it is
+          # the one worth sampling.
+          # A GET, not a HEAD. The server answers a HEAD with the ETag of an
+          # empty body, while Cloudflare turns a HEAD into a GET before it
+          # caches, so the two would never agree and the check would warn on
+          # every run.
+          etag_of() {
+            curl -fsS -o /dev/null -D - --max-time 20 "$1" 2>/dev/null | tr -d '\r' \
+              | awk 'tolower($1)=="etag:"{print $2}' || true
+          }
+          origin_etag=$(etag_of "$ORIGIN/tailwind.css")
+          edge_etag=$(etag_of "https://webjs.dev/tailwind.css")
+
+          echo "origin etag: ${origin_etag:-<none>}"
+          echo "edge etag:   ${edge_etag:-<none>}"
+
+          if [ -z "$origin_etag" ] || [ -z "$edge_etag" ]; then
+            # Cloudflare can strip ETags depending on zone settings, so a
+            # missing header is inconclusive, NOT proof the edge is correct.
+            echo "::warning::Could not compare ETags (one side did not send one)."
+            echo "This check is inconclusive. The purge above reported success."
+          elif [ "$origin_etag" != "$edge_etag" ]; then
+            echo "::warning::Edge and origin ETags still differ for /tailwind.css."
+            echo "This can be a slow pop rather than a real failure. Re-check with:"
+            echo "  curl -sI https://webjs.dev/tailwind.css | grep -i 'etag\\|cf-cache-status'"
+          else
+            echo "Edge matches the origin."
+          fi

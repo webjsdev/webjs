@@ -17,9 +17,9 @@
 # Never --admin: main requires the six CI checks and no review
 # (scripts/protect-main.sh), so anything else blocking the merge is a real
 # problem to report, not to bypass.
-# The CDN purge is not started here: the merge commit's push to main runs
-# .github/workflows/purge-cdn.yml, which purges once Railway deployed it
-# (#1652).
+# The deploy and the CDN purge are not started here: the merge commit's push
+# to main runs .github/workflows/deploy.yml, which deploys the apps to Pilots
+# and purges once the new release is live (#1652, #1706).
 set -euo pipefail
 
 REPO="webjsdev/webjs"
@@ -59,5 +59,5 @@ now="$(gh api "repos/$REPO/pulls/$pr" --jq .head.sha)"
 echo "ci-merge: GitHub CI is green; merging #$pr"
 gh pr merge "$pr" --repo "$REPO" --squash --delete-branch --match-head-commit "$sha"
 
-echo "ci-merge: the CDN purge runs on Actions once the deploy is live (watch: gh run list --workflow purge-cdn.yml)"
+echo "ci-merge: the deploy and the CDN purge run on Actions (watch: gh run list --workflow deploy.yml)"
 case "$ref" in chore/release-*) echo "ci-merge: release PR merged; release.yml publishes it once CI passes on main (watch: gh run list --workflow release.yml). scripts/release.sh is the manual fallback" ;; esac

@@ -1,32 +1,28 @@
 #!/usr/bin/env bash
-# Purge the webjs.dev Cloudflare cache once the website's Railway deploy of a
-# commit is live (#1593). The automatic purge is `.github/workflows/purge-cdn.yml`,
-# which runs for every push to main (#1652); this is the same logic for a
-# manual run from the maintainer's machine.
+# Purge the webjs.dev Cloudflare cache by hand (#1593). The automatic purge is
+# the last step of `.github/workflows/deploy.yml`, which deploys every push to
+# main to Pilots and purges once the new release is live (#1706). This is the
+# manual tool, for a purge that has to happen again.
 #
-#   scripts/purge-cdn.sh            # wait for origin/main's deploy, then purge
-#   scripts/purge-cdn.sh <sha>      # wait for that commit's deploy
+#   scripts/purge-cdn.sh            # wait for origin/main's Deploy run, then purge
+#   scripts/purge-cdn.sh <sha>      # wait for that commit's Deploy run
 #   scripts/purge-cdn.sh --now      # purge without waiting for a deploy
-#   scripts/purge-cdn.sh --dry-run  # find the deploy status, purge nothing
+#   scripts/purge-cdn.sh --dry-run  # report the Deploy run's state, purge nothing
 #
-# Why it waits: the edge caches the website with a long TTL and Railway
-# deploys main on its own a few minutes after a merge. A purge before the new
-# deploy is live re-caches the OLD bytes; a purge for a deploy that was
-# SKIPPED, FAILED or never came costs a cold cache for nothing. So it polls
-# the Railway API for the deployment whose commitHash is the commit, purges
-# on SUCCESS only, then compares the edge's ETag with the origin's.
+# Why it waits: the edge caches the website with a long TTL. A purge before
+# the new release is live re-caches the OLD bytes, and a purge for a deploy
+# that failed or never ran costs a cold cache for nothing. So it asks GitHub
+# for the Deploy run of the commit and purges only once that run succeeded,
+# then compares the edge's ETag with the origin's.
 #
 # Credentials, never printed: CLOUDFLARE_API_TOKEN (Zone / Cache Purge on
-# webjs.dev) from the environment; RAILWAY_TOKEN from the environment, else
-# the `railway login` token in ~/.railway/config.json.
+# webjs.dev) from the environment. The run lookup goes through `gh api`.
 set -euo pipefail
 
 ZONE_ID=46692b879a06f3a6a987b99915560393
-RAILWAY_API=https://backboard.railway.com/graphql/v2
-RAILWAY_PROJECT_ID=1d05ab75-b64e-4920-94ef-1ca7d04778fc
-RAILWAY_ENVIRONMENT_ID=2e30b2f6-d166-48d3-9ae7-17176fb0942f
-RAILWAY_SERVICE_ID=2eb044b7-8698-43d3-959b-37c8925eb653
-ORIGIN=https://webjs.up.railway.app
+REPO=webjsdev/webjs
+WORKFLOW=deploy.yml
+ORIGIN=https://webjs.pilotrun.app
 WAIT_BUDGET="${WAIT_BUDGET:-900}"
 
 now=0 dry=0 sha=""
@@ -34,7 +30,7 @@ for a in "$@"; do
   case "$a" in
     --now) now=1 ;;
     --dry-run) dry=1 ;;
-    -h|--help) sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) sha="$a" ;;
   esac
 done
@@ -49,52 +45,29 @@ if [ "$now" = 0 ]; then
     git fetch -q origin main
     sha="$(git rev-parse origin/main)"
   fi
-  token="${RAILWAY_TOKEN:-}"
-  if [ -z "$token" ] && [ -f "$HOME/.railway/config.json" ]; then
-    token="$(node -e 'const c=require(process.argv[1]);process.stdout.write((c.user&&(c.user.token||c.user.accessToken))||"")' "$HOME/.railway/config.json")"
-  fi
-  [ -n "$token" ] || { echo "purge-cdn: no RAILWAY_TOKEN and no railway login; run 'railway login' or pass --now" >&2; exit 1; }
+  command -v gh >/dev/null || { echo "purge-cdn: gh is not installed; install it or pass --now" >&2; exit 1; }
 
-  query='query deployments($input: DeploymentListInput!, $first: Int) { deployments(input: $input, first: $first) { edges { node { id status createdAt meta } } } }'
-  payload=$(jq -n --arg q "$query" --arg p "$RAILWAY_PROJECT_ID" --arg e "$RAILWAY_ENVIRONMENT_ID" --arg s "$RAILWAY_SERVICE_ID" \
-    '{query: $q, variables: {first: 30, input: {projectId: $p, environmentId: $e, serviceId: $s}}}')
-  railway_query() {
-    local hdr out
-    # A project token and a user token travel in different headers; try both.
-    for hdr in "Project-Access-Token: ${token}" "Authorization: Bearer ${token}"; do
-      out=$(curl -sS --max-time 20 -X POST "$RAILWAY_API" -H "$hdr" -H "Content-Type: application/json" --data "$payload" 2>/dev/null || true)
-      if [ -n "$out" ] && [ "$(printf '%s' "$out" | jq -r '.errors == null' 2>/dev/null || echo false)" = true ]; then
-        printf '%s' "$out"; return 0
-      fi
-    done
-    return 1
-  }
-
-  echo "purge-cdn: waiting for the Railway deploy of ${sha:0:12} (up to $(( WAIT_BUDGET / 60 ))m)"
+  echo "purge-cdn: waiting for the Deploy run of ${sha:0:12} (up to $(( WAIT_BUDGET / 60 ))m)"
   deadline=$(( $(date +%s) + WAIT_BUDGET ))
   answered=0
   while :; do
     if [ "$(date +%s)" -ge "$deadline" ]; then
-      [ "$answered" = 1 ] || { echo "purge-cdn: the Railway API never answered; the token may be expired" >&2; exit 1; }
-      echo "purge-cdn: no terminal deploy status for ${sha:0:12} in time; not purging (re-run later, or --now)"
+      [ "$answered" = 1 ] || { echo "purge-cdn: GitHub never answered; check 'gh auth status'" >&2; exit 1; }
+      echo "purge-cdn: no finished Deploy run for ${sha:0:12} in time; not purging (re-run later, or --now)"
       exit 0
     fi
-    if resp=$(railway_query); then
+    # REST, not the `gh run` porcelain: see .claude/gh-budget.md.
+    if state=$(gh api "repos/${REPO}/actions/workflows/${WORKFLOW}/runs?head_sha=${sha}&per_page=1" \
+        --jq '.workflow_runs[0] | if . == null then "none" else "\(.status) \(.conclusion // "")" end' 2>/dev/null); then
       answered=1
-      status=$(printf '%s' "$resp" | jq -r --arg sha "$sha" '
-        [ .data.deployments.edges[]?.node
-          | . as $n
-          | ((.meta // {}) | if type == "string" then (fromjson? // {}) else . end) as $m
-          | select(($m.commitHash // "") == $sha) | $n.status ] | first // ""')
-      case "$status" in
-        SUCCESS) echo "purge-cdn: deploy SUCCESS; purging"; break ;;
-        SKIPPED) echo "purge-cdn: Railway skipped this commit; the origin is unchanged, nothing to purge"; exit 0 ;;
-        FAILED|CRASHED|REMOVED) echo "purge-cdn: deploy ${status}; no new bytes at the origin, not purging"; exit 0 ;;
-        "") echo "  no deployment recorded for this commit yet" ;;
-        *) echo "  deployment ${status}" ;;
+      case "$state" in
+        "completed success") echo "purge-cdn: the Deploy run succeeded; purging"; break ;;
+        completed*) echo "purge-cdn: the Deploy run ended ${state#completed }; no new bytes at the origin, not purging"; exit 0 ;;
+        none) echo "  no Deploy run recorded for this commit yet" ;;
+        *) echo "  Deploy run ${state}" ;;
       esac
     else
-      echo "  Railway API not answering cleanly yet"
+      echo "  GitHub not answering cleanly yet"
     fi
     sleep 15
   done
@@ -115,12 +88,14 @@ fi
 echo "purge-cdn: cache purged for webjs.dev"
 
 sleep 20
-etag_of() { curl -fsS -I --max-time 10 "$1" 2>/dev/null | tr -d '\r' | awk 'tolower($1)=="etag:"{print $2}' || true; }
-o=$(etag_of "$ORIGIN/public/tailwind.css"); e=$(etag_of "https://webjs.dev/public/tailwind.css")
+# A GET, not a HEAD: the server answers a HEAD with the ETag of an empty body,
+# and Cloudflare turns a HEAD into a GET before it caches.
+etag_of() { curl -fsS -o /dev/null -D - --max-time 20 "$1" 2>/dev/null | tr -d '\r' | awk 'tolower($1)=="etag:"{print $2}' || true; }
+o=$(etag_of "$ORIGIN/tailwind.css"); e=$(etag_of "https://webjs.dev/tailwind.css")
 if [ -z "$o" ] || [ -z "$e" ]; then
   echo "purge-cdn: could not compare ETags (inconclusive; the purge itself succeeded)"
 elif [ "$o" != "$e" ]; then
-  echo "purge-cdn: edge and origin ETags still differ for /public/tailwind.css (a slow pop, or re-run)"
+  echo "purge-cdn: edge and origin ETags still differ for /tailwind.css (a slow pop, or re-run)"
 else
   echo "purge-cdn: the edge matches the origin"
 fi

@@ -1,6 +1,6 @@
-# Single image for the whole monorepo. Each Railway service runs the
-# same image with a different start command. Locally:
-# `docker compose up --build` runs both via compose.yaml.
+# Single image for the whole monorepo. Each Pilots service runs the same
+# image from its own app directory (compose.pilots.yaml). Locally:
+# `docker compose up --build` runs them via compose.yaml.
 #
 # No build step for JS. webjs serves .ts directly by stripping types at the
 # runtime layer (position-preserving whitespace replacement, no sourcemap shipped
@@ -133,7 +133,7 @@ RUN npx tailwindcss -i website/public/input.css                       -o website
  && npx tailwindcss -i examples/blog/public/input.css                 -o examples/blog/public/tailwind.css                 --minify \
  && npx tailwindcss -i gallery/public/input.css                       -o gallery/public/tailwind.css                       --minify
 
-# Default env vars. Railway / compose set their own per service.
+# Default env vars. Each compose file sets its own per service.
 ENV NODE_ENV=production
 
 # Platform-neutral readiness gate (mirrors packages/cli/templates/Dockerfile,
@@ -141,11 +141,12 @@ ENV NODE_ENV=production
 # 503 until the instance is fully warm (analysis + first vendor attempt), then
 # 200. This image-level HEALTHCHECK is honoured by Docker, compose, and most
 # Docker-based platforms, so the readiness gate works the same everywhere
-# without a per-platform file. Each service sets its own PORT (compose env, or
-# Railway injects it); the probe reads it, defaulting to 8080. Dependency-free
-# (Node's built-in fetch, no curl/wget). Platforms that read their own config
-# point the equivalent knob at the same path (healthcheckPath on the Railway
-# service, Fly [checks], k8s readinessProbe).
+# without a per-platform file. Each service sets its own PORT in its compose
+# file, and the probe reads it, defaulting to 8080. Dependency-free (Node's
+# built-in fetch, no curl/wget). Platforms that read their own config point the
+# equivalent knob at the same path. Pilots, where these apps run, is one: it
+# reads the healthcheck of each service in compose.pilots.yaml and not this
+# line (Fly has [checks], k8s a readinessProbe).
 HEALTHCHECK --interval=15s --timeout=3s --start-period=40s --retries=5 \
   CMD ["node", "-e", "fetch('http://127.0.0.1:'+(process.env.PORT||8080)+'/__webjs/ready').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
 

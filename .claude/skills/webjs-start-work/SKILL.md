@@ -331,17 +331,21 @@ If a package has qualifying commits since its last `changelog/<pkg>/<version>.md
 6. Run the release gate on the release branch (`node scripts/release-gate.mjs`, from a real install, not a linked worktree) and open the release PR with its summary in the body. Note there that once it merges and CI passes on the merge commit, `release.yml` publishes to npm and GitHub Packages and creates the GitHub Releases on its own (#1650); `scripts/release.sh` is only the manual fallback.
 7. Flip it ready for the owner's review like any other PR (a release publishes to npm, so a wrong bump level, missed package, or inaccurate changelog is worth their eyes). Merge is still user-gated. When approved, merge it with `scripts/ci-merge.sh <N>` like any PR; the publish then runs on Actions with no further step (watch it with `gh run list --workflow release.yml`), and after npm serves the new versions refresh the global CLI (`npm update -g webjsdev`, `bun add -g webjsdev`, `mise use -g npm:webjsdev@latest`).
 
-### Then: make sure the deployed Railway services actually picked it up
+### Then: make sure the deployed apps actually picked it up
 
-A merge updates `main` and npm, but the two in-repo apps deployed to Railway (`examples/blog`, `website`) keep serving the OLD code until they redeploy. After merging a change that affects what those services serve (framework code in `core`/`server`, or an app's own files), verify each service is now running the new `main`, automatically, without being asked. A user-visible fix is not actually shipped until the running service has it.
+A merge updates `main` and npm, but the two in-repo apps on Pilots (`website` and `gallery`) keep serving the OLD code until `.github/workflows/deploy.yml` has deployed the merge commit. After merging a change that affects what those services serve (framework code in `core`/`server`, or an app's own files), verify the deploy landed, automatically, without being asked. A user-visible fix is not actually shipped until the running service has it.
 
-**Check (needs `railway login`; the Railway MCP):** for each service, `mcp__railway__list_deployments` and compare the latest SUCCESSFUL deployment's commit hash to `git rev-parse origin/main`. A service whose running commit is an ancestor of (behind) `main` is stale. If `mcp__railway__whoami` returns "Not authenticated", say so and ask the user to run `! railway login`; do not guess.
+**Check.** Read the Deploy run of the merge commit over REST:
 
-**If a service is stale, trigger a redeploy.** Two mechanisms, in order of preference:
-1. If the Railway MCP is authenticated, `mcp__railway__deploy` the stale service directly. No commit, cleanest.
-2. Otherwise, the user has authorized a **zero-diff empty commit to `main`** as a deploy trigger: `git commit --allow-empty -m "chore: trigger Railway redeploy (<reason>)" && git push origin main`. THIS IS THE ONE SANCTIONED DIRECT PUSH TO `main` (everything else goes through a PR). It is explicitly NOT a code change and bypasses no review, because there is nothing to review; its sole purpose is to give Railway's auto-deploy a new commit to deploy.
+```sh
+sha=$(git rev-parse origin/main)
+gh api "repos/webjsdev/webjs/actions/workflows/deploy.yml/runs?head_sha=${sha}&per_page=1" \
+  --jq '.workflow_runs[0] | "\(.status) \(.conclusion // "") \(.html_url)"'
+```
 
-**Nuance, do not over-fire the empty commit.** Railway services connected to a GitHub branch auto-deploy on every push BY DEFAULT, so a real merge already triggered the redeploy and an empty commit right after would be redundant; only the version-bump/merge commit itself is needed. The empty commit is the fix for the narrower case where a service has Railway **watch-paths** configured (it only redeploys when files under its own path change), so a framework-only change (e.g. `packages/core`) did not trigger the app service. A no-diff empty commit also will NOT match a restrictive watch-path, so if the check shows a watch-path-filtered service still stale, prefer mechanism 1 (MCP `deploy`) or tell the user the service needs a manual redeploy / a watch-path that includes the framework packages. So: check first, redeploy ONLY the services the check proves are behind, and report which services you redeployed and how.
+`completed success` means every service deployed (or was unchanged) and the CDN was purged. Read it ONCE when the run has had time to finish (about five minutes), never in a sleep loop.
+
+**If the run failed,** open it and read the "Deploy to Pilots" step, which names each service and what became of it. A service that failed its build or its readiness gate kept its previous release, so the site is up and behind `main`. Fix the cause in a normal PR. To redeploy without a new commit, dispatch the workflow (`gh workflow run deploy.yml`), or run `pilot deploy` from a checkout of `main` when `pilot whoami` shows the owning team. Never push an empty commit to `main` to trigger a deploy: that path existed for the previous host and is no longer sanctioned.
 
 ## What this skill does NOT do
 

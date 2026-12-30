@@ -101,12 +101,16 @@ test('every registry block is listed with its add command', async () => {
   assert.deepEqual(missing.map((b) => b.name), []);
 });
 
-test('the examples are listed: the gallery demos, the blog and this site', () => {
+test('the examples are listed: the gallery demos and this site', () => {
   assert.match(llms, /## Examples/);
   assert.match(llms, /\(https:\/\/gallery\.webjs\.dev\/features\/routing\)/);
   assert.match(llms, /github\.com\/webjsdev\/webjs\/tree\/main\/gallery\/app\/features\/routing/);
-  assert.match(llms, /github\.com\/webjsdev\/webjs\/tree\/main\/examples\/blog/);
   assert.match(llms, /github\.com\/webjsdev\/webjs\/tree\/main\/website\/app\/ui/);
+  // The example blog is no longer hosted, and the site sends nobody to it
+  // (#1706). Its hostname redirects to the gallery, so a link would only
+  // describe an app the reader never reaches.
+  assert.doesNotMatch(llms, /example-blog\.webjs\.dev/, 'no link to the retired demo');
+  assert.doesNotMatch(llms, /tree\/main\/examples\/blog/, 'and it is not listed as an example');
 });
 
 test('every same-site link in /llms.txt and /ui/llms.txt answers 200, the text forms as text', async () => {
@@ -173,7 +177,8 @@ test('a /ui page names its markdown in the head, and keeps its canonical', async
   for (const path of ['/ui/docs/components/button', '/ui/docs/installation', '/ui/blocks']) {
     const html = await (await handle(path)).text();
     assert.ok(html.includes(`<link rel="alternate" type="text/markdown" href="http://localhost${uiMarkdownHref(path)}">`), `${path} links its markdown`);
-    assert.ok(html.includes(`<link rel="canonical" href="http://localhost${path}">`), `${path} keeps its canonical`);
+    // The canonical names the site's own origin, not the host the test asked.
+    assert.ok(html.includes(`<link rel="canonical" href="https://webjs.dev${path}">`), `${path} keeps its canonical`);
   }
   const doc = await (await handle('/ui/docs/components/button')).text();
   assert.match(doc, /<docs-copy-page href="\/ui\/llm\/docs\/components\/button"/, 'the Copy Page button');

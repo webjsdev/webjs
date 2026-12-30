@@ -210,7 +210,7 @@ the static Tailwind stylesheet when it is not fresh and records the build in
 `.webjs/regenerate.json` (#1672), then serves; in dev `dev.regenerate` (#967)
 recompiles `public/tailwind.css` on request when a source changes, so it never
 goes stale without a live `--watch`. `npm run dev` (a thin alias) does the same. In
-Docker / Railway, `CMD ["npm", "start"]` and `CMD ["webjs", "start"]` are
+Docker, `CMD ["npm", "start"]` and `CMD ["webjs", "start"]` are
 equivalent: `webjs start` runs `webjs db migrate` (start `before`) in-process
 before serving.
 
