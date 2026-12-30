@@ -282,6 +282,7 @@ pilot deploy --app my-app --env AUTH_SECRET=secret://auth_secret   # every deplo
 
 Pilots builds the image, holds the release until `/__webjs/ready` answers 200,
 keeps the SQLite database on a volume, and prints the service's https URL. The
+service sleeps when idle and wakes on the next request, with nothing to set. The
 [deployment guide](https://webjs.dev/docs/deployment#deploy-to-pilots) covers
 it, along with Docker, reverse proxies and process managers.
 

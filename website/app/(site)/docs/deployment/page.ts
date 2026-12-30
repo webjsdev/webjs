@@ -339,11 +339,11 @@ pilot deploy --app my-app --env AUTH_SECRET=secret://auth_secret</code-block>
       <li><strong>Builds remotely.</strong> The scaffold's <code>Dockerfile</code> is built on Pilots, so the machine you deploy from needs no Docker.</li>
       <li><strong>Waits for readiness.</strong> The compose file's health check probes <code>/__webjs/ready</code>, so a release takes traffic only once the instance is warm. A release that never becomes ready leaves the previous one serving.</li>
       <li><strong>Keeps the database.</strong> The SQLite file lives on a volume mounted at <code>/data</code>, which outlives every redeploy.</li>
-      <li><strong>Sleeps when idle.</strong> A service with no traffic suspends and wakes on the next request, which adds about half a second to that one request. To keep one instance running, set <code>min_machines_running: 1</code> under <code>x-pilots</code> on the service in the compose file.</li>
+      <li><strong>Sleeps when idle.</strong> A service with no traffic sleeps and wakes on the next request, which adds about half a second to that one request. This is the default and needs no setting. A sleeping service uses no processor and no memory.</li>
     </ul>
     <p><strong>Pass the secret on every deploy.</strong> The scaffold's compose file falls back to a placeholder <code>AUTH_SECRET</code> when none is supplied, and <code>pilot deploy</code> fills that variable from <code>--env</code> only, not from <code>.env</code>. <code>pilot secret set</code> prompts for the value and stores it on your machine, and <code>secret://auth_secret</code> hands it to the service sealed, so it never sits in a committed file. Give it the value from the app's <code>.env</code>, or a new one from <code>openssl rand -hex 32</code>.</p>
     <p>An app with no compose file and no Dockerfile deploys too. Pilots recognises WebJs from any <code>@webjsdev/*</code> dependency in <code>package.json</code>, generates the image, and gates the release on the same <code>/__webjs/ready</code> endpoint.</p>
-    <p>webjs.dev runs this way: the site, the gallery and the example blog are three Pilots services built from one image, with Cloudflare in front.</p>
+    <p>webjs.dev runs this way: the site and its gallery are two Pilots services built from one image, with Cloudflare in front, and both sleep when idle.</p>
     <p>To serve the app on a hostname you own, run <code>pilot domain add app.example.com app</code> and create the DNS record it prints (<a href="https://pilots.run/docs/urls#custom">custom domains</a>). To deploy on every push, connect the repository with <code>pilot repo connect owner/repo app</code> (<a href="https://pilots.run/docs/deploy#push">deploy on push</a>).</p>
 
     <h2>Docker / Containerisation</h2>
