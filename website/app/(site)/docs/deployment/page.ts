@@ -5,7 +5,7 @@ export const metadata = { title: 'Deployment | WebJs' };
 export default function Deployment() {
   return html`
     <h1>Deployment</h1>
-    <p>WebJs runs as a standard server on <strong>Node 24+ or Bun</strong>. There is no static export, no serverless adapter, and no edge runtime yet. Deploy it anywhere you can run Node or Bun: a VPS, a container, a PaaS like Fly.io or Railway, or behind a reverse proxy on bare metal. On Node the minimum is set by the built-in TypeScript type-stripping; on Bun the stripping comes from <code>amaro</code> automatically, so the same source runs on either.</p>
+    <p>WebJs runs as a standard server on <strong>Node 24+ or Bun</strong>. There is no static export, no serverless adapter, and no edge runtime yet. Deploy it anywhere you can run Node or Bun: a VPS, a container, a PaaS like Pilots, Fly.io or Railway, or behind a reverse proxy on bare metal. On Node the minimum is set by the built-in TypeScript type-stripping; on Bun the stripping comes from <code>amaro</code> automatically, so the same source runs on either.</p>
 
     <h2>Dev vs Prod</h2>
     <p>WebJs has two modes, controlled by the npm script (which wraps the underlying <code>webjs dev</code> / <code>webjs start</code> CLI):</p>
@@ -23,7 +23,7 @@ npm run start -- --port 8080</code-block>
     <h2>No build step</h2>
     <div role="note" style="border-left:4px solid var(--accent,#3b82f6);padding:1rem 1.25rem;background:var(--bg-elev);border-radius:.25rem;margin:1.25rem 0">
       <p style="margin:0 0 .5rem;font-weight:600">Recommended for production: HTTP/2 at the edge</p>
-      <p style="margin:0">webjs's per-file-ESM model rides HTTP/2 multiplex to be competitive with bundling. <strong>PaaS edges already serve HTTP/2 for free.</strong> Railway, Fly, Render, Vercel, Cloudflare Pages, and Heroku all terminate TLS + HTTP/2 at the edge and proxy plain HTTP/1.1 to your container. For bare-VM deploys, put nginx, Caddy, or Traefik in front to do the same job. The production server (<code>npm run start</code>) only speaks plain HTTP/1.1, so TLS termination is the proxy's responsibility, not the framework's.</p>
+      <p style="margin:0">webjs's per-file-ESM model rides HTTP/2 multiplex to be competitive with bundling. <strong>PaaS edges already serve HTTP/2 for free.</strong> Pilots, Railway, Fly, Render, Vercel, Cloudflare Pages, and Heroku all terminate TLS + HTTP/2 at the edge and proxy plain HTTP/1.1 to your container. For bare-VM deploys, put nginx, Caddy, or Traefik in front to do the same job. The production server (<code>npm run start</code>) only speaks plain HTTP/1.1, so TLS termination is the proxy's responsibility, not the framework's.</p>
     </div>
     <p>The same <code>.js</code> / <code>.ts</code> source files that ran in <code>npm run dev</code> run in <code>npm run start</code>. There is no compile, bundle, or "prepare for production" phase. Production performance comes from HTTP/2 multiplex plus SSR-time <code>modulepreload</code> hints, not concatenation.</p>
     <p>The full mechanism (importmap, module graph, vendor bundling, 103 Early Hints, granular cache invalidation) lives in <a href="/docs/no-build">No-Build Model</a>. This page covers the deployment-side concerns.</p>
@@ -139,7 +139,7 @@ export default async function ready() {
     <h2>HTTP/2: at the edge, not in webjs</h2>
     <p>WebJs delegates TLS termination and HTTP/2 negotiation to whatever sits in front of <code>npm run start</code>. The framework's HTTP server speaks plain HTTP/1.1. ALPN, certificates, and h2 framing are entirely the proxy's concern. Two reasons:</p>
     <ul>
-      <li><strong>PaaS already gives you HTTP/2.</strong> Railway, Fly, Render, Vercel, Cloudflare Pages, and Heroku all terminate TLS + HTTP/2 at their edge and proxy plain HTTP/1.1 to your container. Zero framework configuration: you get HTTP/2 to the browser the moment you deploy.</li>
+      <li><strong>PaaS already gives you HTTP/2.</strong> Pilots, Railway, Fly, Render, Vercel, Cloudflare Pages, and Heroku all terminate TLS + HTTP/2 at their edge and proxy plain HTTP/1.1 to your container. Zero framework configuration: you get HTTP/2 to the browser the moment you deploy.</li>
       <li><strong>For bare-VM, reverse proxies do it better.</strong> nginx, Caddy, and Traefik are battle-tested for TLS termination. They handle cert renewal (ACME), OCSP, ALPN, HTTP/3, and h2-to-h1 downgrade more capably than Node's <code>http2</code> module.</li>
     </ul>
     <p>Multiplexed streams and header compression (HPACK) are what make per-file ESM competitive with bundling. <a href="/docs/no-build">No-Build Model</a> explains why, and which transport features matter for the import graph.</p>
@@ -296,6 +296,7 @@ API_KEY="sk-..."</code-block>
     <p><strong>Inject production secrets through the host platform's secret store.</strong> Because a shell-exported or platform-injected value takes precedence over the <code>.env</code> file (and you do not ship <code>.env</code> to production at all), every platform's native mechanism works with no webjs-specific step:</p>
     <ul>
       <li><strong>Railway / Fly / Render / Vercel / Heroku:</strong> set variables in the project's environment settings (or their CLI / dashboard secret store). They arrive as <code>process.env</code> at runtime.</li>
+      <li><strong>Pilots:</strong> <code>pilot secret set</code> stores the value on your machine, and a <code>secret://name</code> reference (in the compose file, or passed with <code>--env</code>) hands it to the service sealed. See <a href="#deploy-to-pilots">Deploy to Pilots</a>.</li>
       <li><strong>Docker / Compose:</strong> pass <code>--env-file</code> at run time (a file that lives on the host, never in the image), or use Docker / Compose <code>secrets</code> for files mounted at <code>/run/secrets</code>. Do not <code>COPY</code> a <code>.env</code> into the image, and keep <code>.env</code> in <code>.dockerignore</code> (the scaffold does).</li>
       <li><strong>Kubernetes:</strong> a <code>Secret</code> surfaced as env vars (or a mounted file) via the pod spec.</li>
       <li><strong>systemd / bare VM:</strong> an <code>EnvironmentFile=</code> directive pointing at a root-owned, <code>0600</code> file outside the repo.</li>
@@ -324,6 +325,26 @@ import * as schema from './schema.server.ts';
 const pool = new Pool({ connectionString: process.env.DATABASE_URL, max: 10 });
 export const db = drizzle({ client: pool, relations: schema.relations });</code-block>
     <p>Behind a transaction pooler, set <code>max: 1</code> per instance (the pooler does the multiplexing). Without a pooler, set <code>max</code> to a per-instance budget and keep the instance count bounded. Point <code>drizzle-kit</code> (via <code>DIRECT_URL</code>) at the direct connection for migrations. Either way, import <code>db</code> from the scaffolded <code>db/connection.server.ts</code> singleton, never construct a new <code>Pool</code> per request, so a process opens one pool, not one per call.</p>
+
+    <h2 id="deploy-to-pilots">Deploy to Pilots</h2>
+    <p><a href="https://pilots.run">Pilots</a> runs an app as a service on its own microVM, behind a permanent https URL. It builds the image for you and reads the <code>compose.yaml</code> and <code>Dockerfile</code> the scaffold already ships, so a scaffolded app needs no extra configuration. Install the <code>pilot</code> CLI (<a href="https://pilots.run/docs/quickstart">quickstart</a>), then from the app's directory:</p>
+    <code-block># once
+pilot login
+pilot secret set --app my-app auth_secret
+
+# every deploy
+pilot deploy --app my-app --env AUTH_SECRET=secret://auth_secret</code-block>
+    <p>The deploy prints the service's URL once the new release is live. A first deploy of a fresh scaffold takes about a minute. What it does:</p>
+    <ul>
+      <li><strong>Builds remotely.</strong> The scaffold's <code>Dockerfile</code> is built on Pilots, so the machine you deploy from needs no Docker.</li>
+      <li><strong>Waits for readiness.</strong> The compose file's health check probes <code>/__webjs/ready</code>, so a release takes traffic only once the instance is warm. A release that never becomes ready leaves the previous one serving.</li>
+      <li><strong>Keeps the database.</strong> The SQLite file lives on a volume mounted at <code>/data</code>, which outlives every redeploy.</li>
+      <li><strong>Sleeps when idle.</strong> A service with no traffic sleeps and wakes on the next request, which adds about half a second to that one request. This is the default and needs no setting. A sleeping service uses no processor and no memory.</li>
+    </ul>
+    <p><strong>Pass the secret on every deploy.</strong> The scaffold's compose file falls back to a placeholder <code>AUTH_SECRET</code> when none is supplied, and <code>pilot deploy</code> fills that variable from <code>--env</code> only, not from <code>.env</code>. <code>pilot secret set</code> prompts for the value and stores it on your machine, and <code>secret://auth_secret</code> hands it to the service sealed, so it never sits in a committed file. Give it the value from the app's <code>.env</code>, or a new one from <code>openssl rand -hex 32</code>.</p>
+    <p>An app with no compose file and no Dockerfile deploys too. Pilots recognises WebJs from any <code>@webjsdev/*</code> dependency in <code>package.json</code>, generates the image, and gates the release on the same <code>/__webjs/ready</code> endpoint.</p>
+    <p>webjs.dev runs this way: the site and its gallery are two Pilots services built from one image, with Cloudflare in front, and both sleep when idle.</p>
+    <p>To serve the app on a hostname you own, run <code>pilot domain add app.example.com app</code> and create the DNS record it prints (<a href="https://pilots.run/docs/urls#custom">custom domains</a>). To deploy on every push, connect the repository with <code>pilot repo connect owner/repo app</code> (<a href="https://pilots.run/docs/deploy#push">deploy on push</a>).</p>
 
     <h2>Docker / Containerisation</h2>
     <p>A minimal Dockerfile for a WebJs app:</p>
@@ -418,7 +439,7 @@ pm2 start "webjs start" --name my-app</code-block>
       <li>Set environment variables (<code>DATABASE_URL</code>, <code>SESSION_SECRET</code>, etc.).</li>
       <li>Use <code>webjs start</code> (not <code>webjs dev</code>) for production.</li>
       <li>Configure health checks against <code>/__webjs/health</code>.</li>
-      <li><strong>HTTP/2 at the edge is recommended.</strong> PaaS deploys (Railway, Fly, Render, Vercel, Cloudflare Pages, Heroku) give you HTTP/2 to the browser automatically. For bare-VM deploys, front <code>npm run start</code> with nginx, Caddy, or Traefik.</li>
+      <li><strong>HTTP/2 at the edge is recommended.</strong> PaaS deploys (Pilots, Railway, Fly, Render, Vercel, Cloudflare Pages, Heroku) give you HTTP/2 to the browser automatically. For bare-VM deploys, front <code>npm run start</code> with nginx, Caddy, or Traefik.</li>
       <li>Set up log aggregation (WebJs outputs structured JSON in production).</li>
       <li>Point your CI provider at <code>npm run ci</code>. It runs the <code>webjs.ci</code> step list from <code>package.json</code>, the same list you run locally, so the pipeline and the developer machine cannot drift; the scaffold's GitHub workflow is exactly that one job.</li>
     </ul>
