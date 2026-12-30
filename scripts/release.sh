@@ -24,7 +24,7 @@
 #        - creates the GitHub Releases (scripts/publish-release.js, gh CLI),
 #        - with --purge only, purges the webjs.dev CDN once the website
 #          deploy is live (scripts/purge-cdn.sh). The release commit's own
-#          push to main already ran .github/workflows/purge-cdn.yml (#1652),
+#          push to main already ran .github/workflows/deploy.yml (#1652),
 #          so this is for a run that was missed.
 #   Every step is idempotent, so re-running after a partial failure is safe.
 #
@@ -120,7 +120,7 @@ done
 # 4. GitHub Releases, one per changelog file (idempotent).
 for f in "${files[@]}"; do node scripts/publish-release.js "$f"; done
 
-# 5. The CDN, on request only: purge-cdn.yml already runs for every push to main.
+# 5. The CDN, on request only: deploy.yml already purges after every push to main.
 if [ "$purge" = 1 ]; then
   bash scripts/purge-cdn.sh "$sha" || echo "release: the CDN purge did not complete; run scripts/purge-cdn.sh $sha again later" >&2
 fi
