@@ -46,29 +46,39 @@ here:
 
 ### Deploying the in-repo apps (Docker image + readiness gate)
 
-The three in-repo apps (`website`, which serves the documentation at `/docs` and the component gallery at `/ui`, `gallery`, and `examples/blog`) deploy from ONE image built by the root `Dockerfile`, each run as a separate service with its own `PORT` (compose sets it locally, the platform injects it in prod). `compose.yaml` is local parity for that setup; the platform never reads it.
+The three in-repo apps (`website`, which serves the documentation at `/docs` and the component gallery at `/ui`, `gallery`, and `examples/blog`) deploy from ONE image built by the root `Dockerfile`, each run as a separate service with its own `PORT`. They run on [Pilots](https://pilots.run) as app `webjs` in the owner's team (#1706), behind Cloudflare. Two compose files describe them:
+
+- **`compose.pilots.yaml` is how they deploy.** `pilot deploy` prefers it over `compose.yaml`, whose host port mappings the Pilots planner refuses. It names the three services (`website`, `gallery`, `blog`), their hostnames (`x-pilots.custom_domain`), the website's size and `min_machines_running: 1`, and the gallery's three secrets as `secret://` references.
+- **`compose.yaml` is local docker parity** (`docker compose up --build`). Pilots never reads it.
 
 The readiness gate is the same `/__webjs/ready` endpoint the framework ships and documents (503 until fully warm, then 200, see the deployment docs page). Two seams carry it, because no single file configures every platform:
 
 - **Docker / compose / most Docker-based hosts:** the root `Dockerfile` `HEALTHCHECK` (PORT-driven, dependency-free `node -e fetch`) makes the image self-gate. This mirrors `packages/cli/templates/Dockerfile`, the pattern the scaffold ships to users.
-- **Railway:** it IGNORES the Docker `HEALTHCHECK` and only honours its own `healthcheckPath`, stored on each service.
+- **Pilots:** it reads the `healthcheck` of each service in the compose file and NOT the image's `HEALTHCHECK`. Without one it probes the app port, which answers before the instance is warm. So each service in `compose.pilots.yaml` declares the same probe.
 
-**Railway settings live on the services, not in the repo (#1703).** Railway retired `railway.json` / `railway.toml` and stops reading them on 2027-01-01, so do not add one back. `website`, `example-blog` and `gallery` each need these values in the `production` environment:
+Net: edit the `HEALTHCHECK` for the Docker contract, and the `x-ready` anchor in `compose.pilots.yaml` for the Pilots contract.
 
-| Setting | Value |
+**A push to `main` deploys.** `.github/workflows/deploy.yml` runs `pilot deploy --ci --json` from the repo root, which builds and deploys all three services and keeps any whose build context and configuration did not change. It is a job rather than a Pilots push deploy because a push deploys ONE service per repository there, the newest one connected, and this repo runs three. A service that fails its build or its readiness gate keeps its previous release, and the run goes red. To deploy by hand, run `pilot deploy` from a checkout of `main` (never a feature branch: the build context is the working tree, so a branch ships unmerged content). `pilot deploy . website` deploys one service.
+
+The job reads these REPOSITORY secrets (it declares no `environment:`, so an environment-scoped secret would arrive empty):
+
+| Secret | What it is |
 |---|---|
-| `build.builder` | `DOCKERFILE` |
-| `build.dockerfilePath` | `Dockerfile` |
-| `build.watchPatterns` | the app's own directory, `/Dockerfile`, `/package.json`, `/package-lock.json` (`website` adds `/changelog/**` and `/blog/**`) |
-| `deploy.startCommand` | `sh -c 'cd /app/<app dir> && bun /app/node_modules/@webjsdev/cli/bin/webjs.js start'` |
-| `deploy.healthcheckPath` | `/__webjs/ready` |
-| restart policy | `ON_FAILURE`, 10 retries |
+| `PILOT_API_KEY` | a Pilots key with the `deploy` scope for the team that owns the services (`pilot key create`) |
+| `PILOT_SECRET_AUTH_SECRET`, `PILOT_SECRET_SESSION_SECRET`, `PILOT_SECRET_FILE_URL_SECRET` | the gallery's three secrets. A CI runner has no stored secrets, so `pilot deploy` reads each `secret://name` from `PILOT_SECRET_<NAME>`. `test/repo-health/deploy-workflow.test.mjs` fails when a reference in the compose file has no variable in the workflow |
+| `CLOUDFLARE_API_TOKEN` | the CDN purge, see the next section |
 
-The builder matters because the start command only works in the image the root `Dockerfile` builds. Read the stored values with `railway environment config --environment production --json` (the output includes service variables, so do not paste it anywhere). Change one with `railway environment edit --environment production --service-config <service> build.builder DOCKERFILE`. Do not check the builder through the API's `serviceInstance.builder` field, which has no `DOCKERFILE` value and reports `RAILPACK` either way.
+On the maintainer's machine the same three values live in the `pilot secret` store (`pilot secret ls --app webjs` prints names and digests, never values).
 
-The replacement Railway offers, `.railway/railway.ts`, is not used. Railway does not read it during a deploy, it needs an extra npm package and a separate `railway config apply`, and applying it deletes any resource the file leaves out.
+**Attaching a hostname takes four steps, in this order.** Pilots verifies a custom domain once, and it will not verify a name that resolves to a proxy, while every hostname here is proxied by Cloudflare. So, per hostname:
 
-Net: edit the `HEALTHCHECK` for the Docker contract, and the service's `healthcheckPath` for the Railway contract. When you change a Railway setting, update the table above in the same piece of work.
+1. Set the Cloudflare record to DNS-only, a `CNAME` to the team's target (`pilot domain list` prints it). The apex also needs the `_pilots.webjs.dev` `TXT` record the same command prints, because Cloudflare flattens an apex `CNAME` into addresses.
+2. Wait about twenty seconds, then run `pilot domain add <hostname> <service>`. It verifies at registration. Do NOT run it sooner: the fleet's resolver caches whatever it sees for the record's TTL, and the proxied answer it would cache has a TTL of 300 seconds, so one early lookup keeps the name unverified, and dark, for five minutes. That happened to `gallery.webjs.dev`.
+3. Request `https://<hostname>/` once. The first handshake issues the certificate, in about ten seconds.
+4. Set the record back to proxied.
+
+Done in that order the DNS-only window is about 35 seconds. Certificate renewals need nothing: they use ACME HTTP-01, and Cloudflare passes `/.well-known/acme-challenge/` through to the origin even with Always Use HTTPS on. Re-adding a verified hostname never unverifies it. `docs.`, `ui.`, `www.` and `demo.webjs.dev` are Cloudflare redirect rules with no origin.
+
 
 ---
 
@@ -80,15 +90,19 @@ Both subdomains used to be redirect-only apps in this repo (`docs/` and `package
 |---|---|---|
 | docs | `http.host eq "docs.webjs.dev"` | 301 static to `https://webjs.dev/docs` |
 | ui | `http.host eq "ui.webjs.dev"` | 301 static to `https://webjs.dev/ui` |
+| www | `http.host eq "www.webjs.dev"` | 301 to `https://webjs.dev` plus the same path and query |
+| demo | `http.host eq "demo.webjs.dev"` | 301 to `https://example-blog.webjs.dev` plus the same path and query |
 
-Both are static rather than path-preserving, which is a deliberate trade rather than an oversight: every path on each host collapses onto its hub page. That was measured before the apps came out. No third-party page links to either host, neither had recent traffic, neither is in the sitemap, and the destinations were already canonicalised and indexed, so there was no ranking signal left to preserve.
+The `www` and `demo` rules (#1706) keep the path, because each host used to serve a full copy of a site: `www.webjs.dev` answered 200 with a canonical naming itself, and `demo.webjs.dev` was a second hostname on the example blog. A duplicate host splits ranking signals, so each now lands on the one address that page has.
+
+The `docs` and `ui` rules are static rather than path-preserving, which is a deliberate trade rather than an oversight: every path on each host collapses onto its hub page. That was measured before the apps came out. No third-party page links to either host, neither had recent traffic, neither is in the sitemap, and the destinations were already canonicalised and indexed, so there was no ranking signal left to preserve.
 
 **Keep both rules.** Already-published npm packages reach these hosts and can never be corrected. That is why the apps existed, and deleting the apps did not delete the reason. One consequence is already live: `ui.webjs.dev/registry/<name>.json` used to serve registry JSON and now redirects to an HTML page, so `webjsui add` is broken on the published `@webjsdev/ui` 0.3.1 through 0.3.8, which hardcode that URL and take the network path. 0.3.9 onward resolves local-first and never fetches it.
 
 CI cannot see any of this. The two tests that asserted the redirect mappings went with the apps, and a job that reds when Cloudflare has a bad minute would be worse than the gap, so the behaviour is verified by hand:
 
 ```sh
-for u in https://docs.webjs.dev/ https://ui.webjs.dev/ ; do
+for u in https://docs.webjs.dev/ https://ui.webjs.dev/ https://www.webjs.dev/docs/routing https://demo.webjs.dev/ ; do
   printf '%-28s -> ' "$u"
   curl -sSI -m 15 "$u" | tr -d '\r' | awk 'tolower($1)=="location:"{print $2}'
 done
@@ -98,32 +112,30 @@ done
 
 ### CDN cache: purged automatically after each deploy
 
-`webjs.dev` sits behind Cloudflare, and the site's static assets (`/public/tailwind.css`, the brand SVGs) are served with `cache-control: public, max-age=14400` at STABLE urls. Without an eviction the edge therefore keeps serving the PREVIOUS copy for up to four hours after a deploy. That shipped two visible regressions in one day (a pre-redesign stylesheet after #1179, then the un-fixed logo marks after #1185), and staleness is per-asset rather than all-or-nothing, so the site can look half-updated.
+`webjs.dev` sits behind Cloudflare, and the site's static assets (`/tailwind.css`, the brand SVGs) are served with a long `cache-control` at STABLE urls. Without an eviction the edge therefore keeps serving the PREVIOUS copy for up to four hours after a deploy. That shipped two visible regressions in one day (a pre-redesign stylesheet after #1179, then the un-fixed logo marks after #1185), and staleness is per-asset rather than all-or-nothing, so the site can look half-updated.
 
-`.github/workflows/purge-cdn.yml` handles this on every push to `main`, whoever merged and however (#1652). #1594 had moved it to the merging machine, where `scripts/ci-merge.sh` started `scripts/purge-cdn.sh` in the background; that skipped silently whenever the shell lacked `CLOUDFLARE_API_TOKEN` or held an expired Railway login, and never ran for a merge done in the GitHub UI, so it went back to Actions. It does NOT purge immediately: a Railway build takes minutes, so an immediate purge would evict the cache while the origin still served the old bytes and the next visitor would repopulate the edge with exactly those. Instead the job asks Railway's GraphQL API for the deployment whose `meta.commitHash` matches the pushed sha and reads its real status, then issues a zone-wide `purge_everything` only on `SUCCESS`.
+The last steps of `.github/workflows/deploy.yml` handle this on every push to `main`, whoever merged and however (#1652). #1594 had moved the purge to the merging machine, where `scripts/ci-merge.sh` started `scripts/purge-cdn.sh` in the background. That skipped silently whenever the shell lacked a credential, and never ran for a merge done in the GitHub UI, so it went back to Actions.
 
-It runs after EVERY merge rather than only after a release on purpose: a package release is rare, while the site redeploys on ordinary merges. None of the four website merges on 2026-07-30 touched `changelog/`, so a purge tied to releases would have fired for none of them.
+It does NOT purge before the new release is live: an early purge evicts the cache while the origin still serves the old bytes, and the next visitor repopulates the edge with exactly those. On Railway that took a second workflow polling the host's API for the deployment of the pushed commit (#1192). Here the ordering is structural: `pilot deploy` returns only once each release passed its `/__webjs/ready` gate, and the purge is a step after it in the same job. The result of the deploy decides:
 
-Reading the deployment status rather than inferring it is the second design (#1192). The first version watched the origin's `/__webjs/version` `uptime` for a restart, assuming every push to `main` produces a deploy. It does not: Railway marked #1189's own merge commit `SKIPPED` (it touched only `.github` and a `.md`), no restart ever happened, and the job failed after a 15 minute wait. Every docs-only commit would have been a red X, and a job that cries wolf on routine commits stops being read. So the status now decides:
-
-| Deployment status | Action |
+| What `pilot deploy` reported | Action |
 |---|---|
-| `SUCCESS` | purge |
-| `SKIPPED` | no purge, notice. Railway did not deploy, so the origin is unchanged and nothing is stale |
-| `FAILED` / `CRASHED` / `REMOVED` | no purge, warning. No new content reached the origin |
-| in progress, or no record yet | keep polling |
-| nothing terminal within 15 minutes | no purge, warning, run still GREEN. Use the manual run below |
+| at least one service `deployed` | purge |
+| every service `unchanged` | no purge, notice. Nothing the image is built from changed, so the origin serves the same bytes |
+| a service failed its build or its readiness gate | the run goes RED. A purge still runs for any service that did deploy |
 
-The purge is zone-wide rather than a path list: both asset-serving hostnames (`webjs.dev`, `example-blog.webjs.dev`) are proxied inside the one `webjs.dev` zone, so a single call covers them (`docs.webjs.dev` and `ui.webjs.dev` sit in the same zone but are Cloudflare redirect rules serving no assets), and a zone purge cannot silently miss an asset the way a hand-maintained list does. Purging evicts only; nothing is deleted.
+A failed deploy is loud on purpose. The earlier design kept an unresolved deployment green, because Railway skipped routine commits and a red X on each one would have stopped being read. A `pilot deploy` that fails is not routine: the site is now behind `main`.
 
-- **Credentials:** the workflow reads two REPOSITORY secrets (it declares no `environment:`, so an environment-scoped secret would arrive empty). The manual script reads the same names from the maintainer's environment, and neither ever prints them.
-  - `CLOUDFLARE_API_TOKEN`, scoped to **Zone / Cache Purge / Purge** on the `webjs.dev` zone only. Do not reuse a broad account-wide token.
-  - `RAILWAY_TOKEN` (a Railway **project** token for the `production` environment), else the `railway login` token in `~/.railway/config.json`. A project token authenticates with the `Project-Access-Token` header and an account token with `Authorization: Bearer`, so the script tries both. An expired login reads as "the Railway API never answered"; run `railway login`.
-- **Manual purge:** dispatch `purge-cdn.yml` from the Actions tab (`gh workflow run purge-cdn.yml`), which skips the deploy wait and purges straight away. Locally, `scripts/purge-cdn.sh --now` skips the deploy wait and purges straight away; `scripts/purge-cdn.sh <sha>` waits for that commit; `--dry-run` reports the deploy status and purges nothing.
-- **Checking staleness by hand:** compare the edge against the origin rather than trusting `cf-cache-status`, since a `HIT` on fresh content is fine and only differing bytes are a problem.
+It runs after EVERY merge rather than only after a release on purpose: a package release is rare, while the site redeploys on ordinary merges.
+
+The purge is zone-wide rather than a path list: every asset-serving hostname (`webjs.dev`, `gallery.webjs.dev`, `example-blog.webjs.dev`) is proxied inside the one `webjs.dev` zone, so a single call covers them (the redirect-only hosts sit in the same zone and serve no assets), and a zone purge cannot silently miss an asset the way a hand-maintained list does. Purging evicts only. Nothing is deleted.
+
+- **Credentials:** the purge reads `CLOUDFLARE_API_TOKEN`, a REPOSITORY secret scoped to **Zone / Cache Purge / Purge** on the `webjs.dev` zone only. Do not reuse a broad account-wide token. The manual script reads the same name from the maintainer's environment, and neither ever prints it.
+- **Manual purge:** dispatch `deploy.yml` from the Actions tab with "purge only" ticked (`gh workflow run deploy.yml -f purge_only=true`), which skips the deploy and purges straight away. Locally, `scripts/purge-cdn.sh --now` does the same. `scripts/purge-cdn.sh <sha>` waits for that commit's Deploy run to succeed first, and `--dry-run` reports the run's state and purges nothing.
+- **Checking staleness by hand:** compare the edge against the origin rather than trusting `cf-cache-status`, since a `HIT` on fresh content is fine and only differing bytes are a problem. Use a GET. The origin answers a HEAD with the ETag of an empty body, so `curl -I` on the two never agrees.
 
   ```sh
-  curl -s https://webjs.up.railway.app/public/tailwind.css -o /tmp/o
+  curl -s https://webjs.pilotrun.app/tailwind.css -o /tmp/o
   curl -s https://webjs.dev/tailwind.css -o /tmp/e
   cmp /tmp/o /tmp/e && echo fresh || echo stale
   ```

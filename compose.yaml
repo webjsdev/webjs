@@ -1,5 +1,6 @@
 # docker compose runs website + blog as two services from a single image.
-# Local parity with Railway deployment (same Dockerfile).
+# Local parity with the Pilots deployment (same Dockerfile, described for
+# Pilots in compose.pilots.yaml).
 #
 #   docker compose up --build
 #     website    → http://localhost:15001  (serves /docs and /ui too)

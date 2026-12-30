@@ -36,7 +36,7 @@ website/
                        feed. The deployment image must include the
                        changelog/ tree at the repo root, the
                        Dockerfile's `COPY changelog ./changelog` line
-                       is what ships it on Railway.
+                       is what ships it in the deployed image.
     blog/              /blog hub + /blog/[slug]. Reads ../../../blog/*.md.
                        WebJs design notes (dated). Emits per-post JSON-LD
                        (BlogPosting + BreadcrumbList). No FAQ.
