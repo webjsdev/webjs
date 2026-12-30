@@ -156,6 +156,19 @@ test('the canonical names the site, whichever host answered', () => {
   }
 });
 
+test('a page asks the edge to keep it for a day and the browser for a minute', () => {
+  // The server sleeps when nobody is asking (#1706), and a page changes only
+  // on a deploy, which purges the edge. So the edge lifetime is long: at ten
+  // minutes every page cost a request to the server six times an hour, which
+  // with crawlers about was enough to keep it awake (#1709). The browser copy
+  // stays short, because nothing purges a browser.
+  const cc = String(generateMetadata({ url: 'https://webjs.dev/docs/routing' }).cacheControl);
+  assert.match(cc, /(^|,\s*)public(,|$)/, 'shared caches may store it');
+  assert.equal(Number(/s-maxage=(\d+)/.exec(cc)?.[1]), 86400, 'the edge keeps a page for a day');
+  assert.equal(Number(/(?:^|[\s,])max-age=(\d+)/.exec(cc)?.[1]), 60, 'the browser keeps it for a minute');
+  assert.match(cc, /stale-while-revalidate=\d+/, 'and a stale copy is served while it refreshes');
+});
+
 test('the home page canonical has no trailing slash', () => {
   const m = generateMetadata({ url: 'https://webjs.dev/' });
   assert.equal(m.alternates.canonical, 'https://webjs.dev', 'root canonical is the bare origin');

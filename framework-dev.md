@@ -116,7 +116,7 @@ done
 
 None of this is in the repo. It is zone configuration on `webjs.dev`, set on 2026-12-31, and this section is the only record of it here.
 
-**A Cache Rule lets Cloudflare keep the pages.** `website/app/layout.ts` has always sent `cache-control: public, max-age=60, s-maxage=600, stale-while-revalidate=86400`, on the stated ground that the site is the same for every visitor. Cloudflare does not cache HTML because a header asks: it needs a rule that says the response is eligible, and there was none, so every page answered `cf-cache-status: DYNAMIC` and every page view and every crawler request reached the server. The site runs on Pilots and sleeps when idle (#1706), which it could not do.
+**A Cache Rule lets Cloudflare keep the pages.** `website/app/layout.ts` sends `cache-control: public, max-age=60, s-maxage=86400, stale-while-revalidate=86400`, on the stated ground that the site is the same for every visitor. The edge lifetime was ten minutes until #1709 and is a day now: a page changes only on a deploy, and a deploy purges. Cloudflare does not cache HTML because a header asks: it needs a rule that says the response is eligible, and there was none, so every page answered `cf-cache-status: DYNAMIC` and every page view and every crawler request reached the server. The site runs on Pilots and sleeps when idle (#1706), which it could not do.
 
 | Rule | Expression | Action |
 |---|---|---|
@@ -124,7 +124,7 @@ None of this is in the repo. It is zone configuration on `webjs.dev`, set on 202
 
 "Respect origin" on the browser TTL matters. The zone's Browser Cache TTL is four hours, and without it Cloudflare would stretch a page's `max-age=60` to that, so a reader could hold pre-deploy HTML for four hours. `no-store` responses (the `/__webjs/*` routes, a 404) are bypassed. A partial response to the client router is `private` (`packages/server/src/ssr/render.js`), so it is never stored, and a router request for a page the edge holds gets the whole page, which the router already handles. `gallery.webjs.dev` is not covered: it has sessions.
 
-The purge after a deploy (next section) is what keeps this correct. A page is at most ten minutes stale on its own, and a deploy clears it at once.
+The purge after a deploy (next section) is what keeps this correct. A deploy clears the edge at once. The one-day lifetime is only the bound on a purge that failed, and `scripts/purge-cdn.sh --now` is the mend for one.
 
 **Three custom rules close the typeset crawl trap.** `/ui/typeset` is a GET form, so each combination of its options is an address, about eleven million of them. On 2026-12-31 that page and its preview frames were 86,423 of the site's 92,526 requests in a day. `website/app/robots.ts` asks every crawler to stay out, and a configured address says `noindex, nofollow`. These rules are for whoever does not ask.
 

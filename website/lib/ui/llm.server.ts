@@ -647,7 +647,7 @@ export function siteCorpus(origin: string, docs: () => Promise<string>): Promise
 }
 
 /** The headers every cached text response carries. */
-const CACHE_CONTROL = 'public, max-age=300, s-maxage=3600, stale-while-revalidate=86400';
+const CACHE_CONTROL = 'public, max-age=300, s-maxage=86400, stale-while-revalidate=86400';
 
 /**
  * A cached text body as a response: an ETag, a Cache-Control, and a 304 when
